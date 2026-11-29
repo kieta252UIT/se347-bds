@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.realestates.backend.BackendApplication;
 import com.realestates.backend.auth.application.AuthBrowserSessionLifecyclePort;
 import com.realestates.backend.auth.application.CurrentPermissionAndCsrfService;
 import com.realestates.backend.auth.controller.AuthCsrfAndMeController;
@@ -78,10 +79,13 @@ import tools.jackson.databind.ObjectMapper;
  * S2-17 [P2]: Smoke Ví & Gói đẩy tin chạy qua WebConfig + CsrfAndOriginProtectionFilter + PostgreSQL 17 thật
  * (với các headers X-Forwarded-Proto/Host mô phỏng đúng Reverse Proxy Caddy/Nginx cùng nguồn https://localhost).
  */
-@SpringBootTest(properties = {
-        "app.repository.type=postgres",
-        "app.wallet.allow-test-balance-seed=true"
-})
+@SpringBootTest(
+        classes = BackendApplication.class,
+        properties = {
+                "app.repository.type=postgres",
+                "app.wallet.allow-test-balance-seed=true"
+        }
+)
 @ContextConfiguration(initializers = TestDatabaseSettings.SpringInitializer.class)
 class PostgreSqlWalletSmokeTests {
 

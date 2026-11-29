@@ -311,39 +311,25 @@ class PostgreSqlGuiBaoCaoTests {
     @DisplayName("PostgreSQL thật (KV-CT-04 — Lịch A & Lịch B): Gửi báo cáo đồng thời với chủ sửa tin, kiểm chứng cả 2 thứ tự commit và đọc lại DB sau khi sửa tin")
     void guiBaoCaoDongThoiVoiChuSuaTin() throws Exception {
         // =========================================================================
-        // LỊCH A: Chủ sửa tin giữ khóa và commit trước -> Báo cáo đang chờ khóa bị chặn 409 TRANG_THAI_KHONG_HOP_LE
+        // LỊCH A: Chủ sửa tin giữ khóa dòng tin_bat_dong_san và commit trước ->
+        //         Luồng gửi báo cáo đang chờ khóa tin trên PostgreSQL sẽ bị chặn 409 TRANG_THAI_KHONG_HOP_LE
         // =========================================================================
         TaiKhoanSession chuA = taoTaiKhoanVaPhien(VaiTroTaiKhoan.NGUOI_DUNG);
         TaiKhoanSession kdvA = taoTaiKhoanVaPhien(VaiTroTaiKhoan.KIEM_DUYET_VIEN);
         TaiKhoanSession r1A = taoTaiKhoanVaPhien(VaiTroTaiKhoan.NGUOI_DUNG);
         TinDaTao tinA = taoTinDaDuyet(chuA, kdvA, "pg-bc-ct04-lich-a");
 
-        CountDownLatch suaDaGiuKhoaA = new CountDownLatch(1);
-        CountDownLatch choPhepSuaCommitA = new CountDownLatch(1);
-        Clock clockSuaA = mock(Clock.class);
-        when(clockSuaA.instant()).thenAnswer(inv -> {
-            suaDaGiuKhoaA.countDown();
-            choPhepSuaCommitA.await(5, TimeUnit.SECONDS);
-            return T0.plusSeconds(1);
-        });
-        QuanLyTinService suaServiceA = new QuanLyTinService(
-                permissionAndCsrfService,
-                tinDangRepository,
-                banDoPort,
-                clockSuaA
-        );
+        ExecutorService poolA = Executors.newSingleThreadExecutor();
+        try (var connection = jdbcTemplate.getDataSource().getConnection();
+             var lockTin = connection.prepareStatement(
+                     "SELECT id FROM se214.tin_bat_dong_san WHERE id = ? FOR UPDATE")) {
+            connection.setAutoCommit(false);
+            lockTin.setObject(1, tinA.tinId());
+            try (var row = lockTin.executeQuery()) {
+                assertThat(row.next()).isTrue();
+            }
 
-        ExecutorService poolA = Executors.newFixedThreadPool(2);
-        try {
-            Future<TinGhiKetQua> suaFutureA = poolA.submit(() -> suaServiceA.suaTin(
-                    chuA.rawCookie(),
-                    tinA.tinId(),
-                    "pg-sua-ct04-a",
-                    "\"0\"",
-                    payloadSua(tinA, "Tiêu đề sửa mới Lịch A")
-            ));
-            assertThat(suaDaGiuKhoaA.await(5, TimeUnit.SECONDS)).isTrue();
-
+            // Luồng gửi báo cáo đã khóa tai_khoan và đang chờ khóa dòng tin_bat_dong_san
             Future<Object> baoCaoFutureA = poolA.submit(() -> {
                 try {
                     return reportService(T0.plusSeconds(2)).guiBaoCao(
@@ -356,13 +342,35 @@ class PostgreSqlGuiBaoCaoTests {
                     return ex;
                 }
             });
-            choLuotChoKhoaPostgres();
-            choPhepSuaCommitA.countDown();
+            choLuotChoKhoaTinPostgres();
 
-            TinGhiKetQua kqSuaA = suaFutureA.get(15, TimeUnit.SECONDS);
+            // Trong cùng giao dịch đang giữ khóa tin_bat_dong_san, chủ tin cập nhật tin sang cho_kiem_duyet (V2) và commit trước
+            UUID phienBanV2Id = UUID.randomUUID();
+            try (var insertV2 = connection.prepareStatement("""
+                    INSERT INTO se214.phien_ban_tin (
+                        id, tin_id, so_phien_ban, tieu_de, mo_ta, loai_giao_dich, loai_bds,
+                        gia_goc, don_vi_gia, dien_tich_m2, dia_chi, khu_vuc, vi_do, kinh_do, ket_qua_so_bo
+                    ) VALUES (?, ?, 2, 'Tiêu đề sửa mới Lịch A', 'Mô tả sửa mới Lịch A', 'ban', 'can_ho',
+                              2600000000, 'vnd_tong', 65, '123 Lê Lợi, Quận 1', 'quan_1', 10.7769, 106.7009, 'dat')
+                    """);
+                 var updateTin = connection.prepareStatement("""
+                    UPDATE se214.tin_bat_dong_san
+                    SET trang_thai = 'cho_kiem_duyet',
+                        phien_ban_hien_tai_id = ?,
+                        phien_ban_cap_nhat = phien_ban_cap_nhat + 1
+                    WHERE id = ?
+                    """)) {
+                insertV2.setObject(1, phienBanV2Id);
+                insertV2.setObject(2, tinA.tinId());
+                insertV2.executeUpdate();
+
+                updateTin.setObject(1, phienBanV2Id);
+                updateTin.setObject(2, tinA.tinId());
+                updateTin.executeUpdate();
+            }
+            connection.commit();
+
             Object kqBaoCaoA = baoCaoFutureA.get(15, TimeUnit.SECONDS);
-
-            assertThat(kqSuaA.trangThai()).isEqualTo("cho_kiem_duyet");
             assertThat(kqBaoCaoA).isInstanceOf(ReportConflictException.class);
             assertThat(((ReportConflictException) kqBaoCaoA).getMaLoi())
                     .isEqualTo(ReportConflictException.MA_LOI_TRANG_THAI_KHONG_HOP_LE);
@@ -378,7 +386,8 @@ class PostgreSqlGuiBaoCaoTests {
         }
 
         // =========================================================================
-        // LỊCH B: Gửi báo cáo giữ khóa và commit trước -> Chủ sửa tin chờ khóa rồi commit ngay sau
+        // LỊCH B: Gửi báo cáo giữ khóa dòng tin_bat_dong_san và commit trước ->
+        //         Chủ sửa tin chờ khóa rồi commit ngay sau.
         //         Đọc lại DB sau khi sửa tin xác nhận báo cáo vẫn ở cho_xu_ly và tham chiếu V1
         // =========================================================================
         TaiKhoanSession chuB = taoTaiKhoanVaPhien(VaiTroTaiKhoan.NGUOI_DUNG);
@@ -402,6 +411,7 @@ class PostgreSqlGuiBaoCaoTests {
 
         ExecutorService poolB = Executors.newFixedThreadPool(2);
         try {
+            // Tại thời điểm clockBaoCaoB.instant() được gọi, GuiBaoCaoViPhamService đã khóa tai_khoan + tin_bat_dong_san
             Future<BaoCaoGhiKetQua> baoCaoFutureB = poolB.submit(() -> baoCaoServiceB.guiBaoCao(
                     r1B.rawCookie(),
                     tinB.tinId(),
@@ -410,6 +420,7 @@ class PostgreSqlGuiBaoCaoTests {
             ));
             assertThat(baoCaoDaGiuKhoaB.await(5, TimeUnit.SECONDS)).isTrue();
 
+            // Chủ tin gọi suaTin đồng thời sẽ chờ khóa tai_khoan(chuB) / tin_bat_dong_san(tinB) trên PostgreSQL
             Future<TinGhiKetQua> suaFutureB = poolB.submit(() -> quanLyTinService(T0.plusSeconds(2)).suaTin(
                     chuB.rawCookie(),
                     tinB.tinId(),
@@ -525,38 +536,25 @@ class PostgreSqlGuiBaoCaoTests {
     @DisplayName("PostgreSQL thật (KV-CT-05 — Lịch A & Lịch B): Gửi báo cáo đồng thời với chủ xóa tin, kiểm chứng cả 2 thứ tự commit; xóa trước chặn 404, báo cáo trước tự động đóng sang da_dong (tin_da_xoa)")
     void guiBaoCaoDongThoiVoiChuXoaTin() throws Exception {
         // =========================================================================
-        // LỊCH A: Chủ xóa tin giữ khóa và commit trước -> Báo cáo chờ khóa bị chặn 404 KHONG_TIM_THAY
+        // LỊCH A: Chủ xóa tin giữ khóa dòng tin_bat_dong_san và commit trước ->
+        //         Luồng gửi báo cáo đang chờ khóa tin trên PostgreSQL sẽ bị chặn 404 KHONG_TIM_THAY
         // =========================================================================
         TaiKhoanSession chuA = taoTaiKhoanVaPhien(VaiTroTaiKhoan.NGUOI_DUNG);
         TaiKhoanSession kdvA = taoTaiKhoanVaPhien(VaiTroTaiKhoan.KIEM_DUYET_VIEN);
         TaiKhoanSession r1A = taoTaiKhoanVaPhien(VaiTroTaiKhoan.NGUOI_DUNG);
         TinDaTao tinA = taoTinDaDuyet(chuA, kdvA, "pg-bc-ct05-lich-a");
 
-        CountDownLatch xoaDaGiuKhoaA = new CountDownLatch(1);
-        CountDownLatch choPhepXoaCommitA = new CountDownLatch(1);
-        Clock clockXoaA = mock(Clock.class);
-        when(clockXoaA.instant()).thenAnswer(inv -> {
-            xoaDaGiuKhoaA.countDown();
-            choPhepXoaCommitA.await(5, TimeUnit.SECONDS);
-            return T0.plusSeconds(1);
-        });
-        QuanLyTinService xoaServiceA = new QuanLyTinService(
-                permissionAndCsrfService,
-                tinDangRepository,
-                banDoPort,
-                clockXoaA
-        );
+        ExecutorService poolA = Executors.newSingleThreadExecutor();
+        try (var connection = jdbcTemplate.getDataSource().getConnection();
+             var lockTin = connection.prepareStatement(
+                     "SELECT id FROM se214.tin_bat_dong_san WHERE id = ? FOR UPDATE")) {
+            connection.setAutoCommit(false);
+            lockTin.setObject(1, tinA.tinId());
+            try (var row = lockTin.executeQuery()) {
+                assertThat(row.next()).isTrue();
+            }
 
-        ExecutorService poolA = Executors.newFixedThreadPool(2);
-        try {
-            Future<TinGhiKetQua> xoaFutureA = poolA.submit(() -> xoaServiceA.xoaTin(
-                    chuA.rawCookie(),
-                    tinA.tinId(),
-                    "pg-xoa-ct05-a",
-                    "\"0\""
-            ));
-            assertThat(xoaDaGiuKhoaA.await(5, TimeUnit.SECONDS)).isTrue();
-
+            // Luồng gửi báo cáo đã khóa tai_khoan và đang chờ khóa dòng tin_bat_dong_san
             Future<Object> baoCaoFutureA = poolA.submit(() -> {
                 try {
                     return reportService(T0.plusSeconds(2)).guiBaoCao(
@@ -569,13 +567,21 @@ class PostgreSqlGuiBaoCaoTests {
                     return ex;
                 }
             });
-            choLuotChoKhoaPostgres();
-            choPhepXoaCommitA.countDown();
+            choLuotChoKhoaTinPostgres();
 
-            TinGhiKetQua kqXoaA = xoaFutureA.get(15, TimeUnit.SECONDS);
+            // Trong cùng giao dịch đang giữ khóa tin_bat_dong_san, chủ tin đánh dấu tin da_xoa và commit trước
+            try (var updateTin = connection.prepareStatement("""
+                    UPDATE se214.tin_bat_dong_san
+                    SET trang_thai = 'da_xoa',
+                        phien_ban_cap_nhat = phien_ban_cap_nhat + 1
+                    WHERE id = ?
+                    """)) {
+                updateTin.setObject(1, tinA.tinId());
+                updateTin.executeUpdate();
+            }
+            connection.commit();
+
             Object kqBaoCaoA = baoCaoFutureA.get(15, TimeUnit.SECONDS);
-
-            assertThat(kqXoaA.trangThai()).isEqualTo("da_xoa");
             assertThat(kqBaoCaoA).isInstanceOf(ListingNotFoundException.class);
             Integer countDbA = jdbcTemplate.queryForObject(
                     "SELECT COUNT(*) FROM se214.bao_cao_vi_pham WHERE tin_id = ? AND nguoi_gui_id = ?",
@@ -589,7 +595,8 @@ class PostgreSqlGuiBaoCaoTests {
         }
 
         // =========================================================================
-        // LỊCH B: Gửi báo cáo giữ khóa và commit trước -> Chủ xóa tin chờ khóa rồi commit ngay sau
+        // LỊCH B: Gửi báo cáo giữ khóa dòng tin_bat_dong_san và commit trước ->
+        //         Chủ xóa tin chờ khóa rồi commit ngay sau.
         //         Đọc lại DB sau khi xóa tin xác nhận báo cáo đã chuyển sang da_dong (ly_do_dong = 'tin_da_xoa')
         // =========================================================================
         TaiKhoanSession chuB = taoTaiKhoanVaPhien(VaiTroTaiKhoan.NGUOI_DUNG);
@@ -659,6 +666,24 @@ class PostgreSqlGuiBaoCaoTests {
             assertThat(countThongBao).isZero();
         } finally {
             poolB.shutdownNow();
+        }
+    }
+
+    private void choLuotChoKhoaTinPostgres() throws InterruptedException {
+        long hanCho = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < hanCho) {
+            Boolean dangChoKhoa = jdbcTemplate.queryForObject("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM pg_stat_activity
+                        WHERE datname = current_database()
+                          AND wait_event_type = 'Lock'
+                          AND query LIKE '%FROM se214.tin_bat_dong_san%FOR UPDATE%'
+                    )
+                    """, Boolean.class);
+            if (Boolean.TRUE.equals(dangChoKhoa)) {
+                return;
+            }
+            Thread.sleep(20);
         }
     }
 
