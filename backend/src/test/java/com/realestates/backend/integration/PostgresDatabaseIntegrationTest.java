@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.realestates.backend.database.TestDatabaseSettings;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -17,7 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Cấp độ 2: Kiểm thử tích hợp cơ sở dữ liệu (Database Integration Testing) theo IEEE 829 - Mục 7.2.
  * Kiểm tra:
- * - Flyway Migration khởi tạo schema se214 đầy đủ 12 bảng.
+ * - Flyway Migration khởi tạo schema se214 đầy đủ các bảng nghiệp vụ cốt lõi (Sprint 1 + Sprint 2 V3).
  * - Ràng buộc toàn vẹn: CHECK (hạn mức <= 3, BR-09), Unique index, Foreign Key.
  * - Giao dịch ACID và cơ chế Transaction Rollback.
  */
@@ -29,9 +30,9 @@ class PostgresDatabaseIntegrationTest {
     private JdbcTemplate jdbcTemplate;
 
     @Test
-    @DisplayName("FLYWAY-01: Schema PostgreSQL 17 được khởi tạo đầy đủ các bảng nghiệp vụ (12 bảng Sprint 1 + 4 bảng V3 + 3 bảng V4 = 19 bảng)")
+    @DisplayName("FLYWAY-01: Schema PostgreSQL 17 được khởi tạo đầy đủ các bảng nghiệp vụ cốt lõi (12 bảng Sprint 1 + 4 bảng V3 + 3 bảng V4 = 19 bảng)")
     void flywayShouldInitializeCoreTables() {
-        var tableNames = jdbcTemplate.queryForList(
+        List<String> tableNames = jdbcTemplate.queryForList(
                 "SELECT table_name FROM information_schema.tables WHERE table_schema = 'se214' " +
                 "AND table_name <> 'flyway_schema_history'",
                 String.class
