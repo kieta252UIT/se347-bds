@@ -36,8 +36,22 @@ public class InMemoryBaoCaoViPhamRepository implements BaoCaoViPhamRepository {
             String lyDo,
             String moTa,
             String trangThai,
-            Instant guiLuc
+            Instant guiLuc,
+            String lyDoDong,
+            Instant dongLuc
     ) {
+        public BaoCaoLuuTru(
+                UUID id,
+                UUID tinId,
+                UUID nguoiGuiId,
+                UUID phienBanThamChieuId,
+                String lyDo,
+                String moTa,
+                String trangThai,
+                Instant guiLuc
+        ) {
+            this(id, tinId, nguoiGuiId, phienBanThamChieuId, lyDo, moTa, trangThai, guiLuc, null, null);
+        }
     }
 
     public record AnhBangChungLuuTru(
@@ -70,6 +84,31 @@ public class InMemoryBaoCaoViPhamRepository implements BaoCaoViPhamRepository {
 
     public InMemoryBaoCaoViPhamRepository(InMemoryTinDangRepository tinDangRepository) {
         this.tinDangRepository = Objects.requireNonNull(tinDangRepository, "tinDangRepository không được null");
+        this.tinDangRepository.dangKyHookKhiXoaTin(this::dongBaoCaoChoXuLyKhiXoaTin);
+    }
+
+    public synchronized void dongBaoCaoChoXuLyKhiXoaTin(UUID tinId, Instant dongLuc) {
+        if (tinId == null) {
+            return;
+        }
+        Instant thoiDiemDong = dongLuc != null ? dongLuc : Instant.now();
+        for (Map.Entry<UUID, BaoCaoLuuTru> entry : baoCaoTheoId.entrySet()) {
+            BaoCaoLuuTru bc = entry.getValue();
+            if (tinId.equals(bc.tinId()) && QuyTacGuiBaoCaoViPham.TRANG_THAI_CHO_XU_LY.equals(bc.trangThai())) {
+                baoCaoTheoId.put(entry.getKey(), new BaoCaoLuuTru(
+                        bc.id(),
+                        bc.tinId(),
+                        bc.nguoiGuiId(),
+                        bc.phienBanThamChieuId(),
+                        bc.lyDo(),
+                        bc.moTa(),
+                        "da_dong",
+                        bc.guiLuc(),
+                        "tin_da_xoa",
+                        thoiDiemDong
+                ));
+            }
+        }
     }
 
     @Override

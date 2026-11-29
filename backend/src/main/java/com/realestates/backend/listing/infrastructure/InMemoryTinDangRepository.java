@@ -60,9 +60,17 @@ public class InMemoryTinDangRepository implements TinDangRepository {
     private final ConcurrentMap<String, KetQuaYeuCauGhi> yeuCauGhiTheoKhoa = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, Integer> hanMucTheoThang = new ConcurrentHashMap<>();
     private final ConcurrentMap<UUID, AuditLuuTru> auditTheoId = new ConcurrentHashMap<>();
+    private final List<java.util.function.BiConsumer<UUID, Instant>> hooksKhiXoaTin =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
 
     public InMemoryTinDangRepository(InMemoryAnhTinRepository anhTinRepository) {
         this.anhTinRepository = Objects.requireNonNull(anhTinRepository, "anhTinRepository không được null");
+    }
+
+    public void dangKyHookKhiXoaTin(java.util.function.BiConsumer<UUID, Instant> hook) {
+        if (hook != null) {
+            hooksKhiXoaTin.add(hook);
+        }
     }
 
     @Override
@@ -282,6 +290,9 @@ public class InMemoryTinDangRepository implements TinDangRepository {
                 tin.phienBanDaDuyetId(),
                 phienBanCapNhatMoi
         ));
+        for (java.util.function.BiConsumer<UUID, Instant> hook : hooksKhiXoaTin) {
+            hook.accept(duLieu.tinId(), duLieu.thoiDiem());
+        }
 
         TinGhiKetQua ketQua = new TinGhiKetQua(
                 duLieu.tinId(),

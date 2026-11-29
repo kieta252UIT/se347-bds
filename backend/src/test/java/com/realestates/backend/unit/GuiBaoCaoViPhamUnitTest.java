@@ -5,14 +5,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.realestates.backend.auth.domain.PrincipalPhienHienTai;
 import com.realestates.backend.auth.domain.TrangThaiTaiKhoan;
 import com.realestates.backend.auth.domain.VaiTroTaiKhoan;
+import com.realestates.backend.listing.domain.DinhDangAnh;
+import com.realestates.backend.listing.domain.KiemTraAnh;
 import com.realestates.backend.report.domain.KiemTraDauVaoBaoCao;
 import com.realestates.backend.report.domain.QuyTacGuiBaoCaoViPham;
 import com.realestates.backend.report.domain.QuyTacGuiBaoCaoViPham.KetQuaKiemTraMucTieu;
+import java.awt.Color;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -122,6 +130,57 @@ class GuiBaoCaoViPhamUnitTest {
         assertThat(QuyTacGuiBaoCaoViPham.danhGiaTinMucTieu(
                 nguoiGui, chuId, TrangThaiTaiKhoan.BI_KHOA, "da_duyet", phienBanV1
         )).isEqualTo(KetQuaKiemTraMucTieu.KHONG_TIM_THAY_HOAC_RIENG_TU);
+    }
+
+    @Test
+    @DisplayName("KV-BC-06: Kiểm tra định dạng byte thật (E-JPG, E-PNG, E-WEBP, E-PDF, E-GIA) và biên dung lượng 10MB (E-10M-OK vs E-10M-OVER)")
+    void kiemTraDinhDangVaKichThuocAnhBangChung() throws Exception {
+        BufferedImage canvas = new BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB);
+        canvas.setRGB(0, 0, Color.GREEN.getRGB());
+
+        // 1. E-JPG-1..5: Ảnh JPEG thật <= 10MB
+        ByteArrayOutputStream jpgOut = new ByteArrayOutputStream();
+        ImageIO.write(canvas, "jpg", jpgOut);
+        byte[] eJpg = jpgOut.toByteArray();
+        assertThat(KiemTraAnh.nhanDang(eJpg)).contains(DinhDangAnh.JPEG);
+        assertThat(KiemTraAnh.giaiMaCoGioiHan(eJpg)).isPresent();
+
+        // 2. E-PNG: Ảnh PNG thật <= 10MB
+        ByteArrayOutputStream pngOut = new ByteArrayOutputStream();
+        ImageIO.write(canvas, "png", pngOut);
+        byte[] ePng = pngOut.toByteArray();
+        assertThat(KiemTraAnh.nhanDang(ePng)).contains(DinhDangAnh.PNG);
+        assertThat(KiemTraAnh.giaiMaCoGioiHan(ePng)).isPresent();
+
+        // 3. E-WEBP: Ảnh WebP VP8L thật <= 10MB
+        byte[] eWebp = new byte[]{
+                'R', 'I', 'F', 'F',
+                17, 0, 0, 0,
+                'W', 'E', 'B', 'P',
+                'V', 'P', '8', 'L',
+                5, 0, 0, 0,
+                0x2F, 0x00, 0x00, 0x00, 0x00
+        };
+        assertThat(KiemTraAnh.nhanDang(eWebp)).contains(DinhDangAnh.WEBP);
+
+        // 4. E-PDF: Tệp PDF (%PDF-1.7) gắn tên giả hoặc gửi trực tiếp -> bị từ chối
+        byte[] ePdf = "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF".getBytes(StandardCharsets.US_ASCII);
+        assertThat(KiemTraAnh.nhanDang(ePdf)).isEmpty();
+        assertThat(KiemTraAnh.giaiMaCoGioiHan(ePdf)).isEmpty();
+
+        // 5. E-GIA: Tệp đặt đuôi .jpg nhưng nội dung byte không phải ảnh thật -> bị từ chối
+        byte[] eGia = "FAKE_JPEG_CONTENT_NOT_AN_IMAGE_1234567890".getBytes(StandardCharsets.UTF_8);
+        assertThat(KiemTraAnh.nhanDang(eGia)).isEmpty();
+        assertThat(KiemTraAnh.giaiMaCoGioiHan(eGia)).isEmpty();
+
+        // 6. E-10M-OK: Đúng 10.000.000 byte (trần tối đa hợp lệ) vs E-10M-OVER: 10.000.001 byte (vượt đúng 1 byte)
+        assertThat(KiemTraAnh.kichThuocHopLe(10_000_000L)).isTrue();
+        assertThat(KiemTraAnh.kichThuocHopLe(10_000_001L)).isFalse();
+        assertThat(KiemTraAnh.kichThuocHopLe(0L)).isFalse();
+
+        // Kiểm tra mảng 10.000.001 byte bị nhanDang từ chối ngay cả khi có header PNG
+        byte[] e10mOver = Arrays.copyOf(ePng, (int) KiemTraAnh.KICH_THUOC_TOI_DA_BYTE + 1);
+        assertThat(KiemTraAnh.nhanDang(e10mOver)).isEmpty();
     }
 
     private static PrincipalPhienHienTai taoPrincipal(UUID taiKhoanId, VaiTroTaiKhoan vaiTro) {
