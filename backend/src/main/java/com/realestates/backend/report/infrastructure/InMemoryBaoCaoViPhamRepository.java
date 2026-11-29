@@ -28,6 +28,9 @@ import org.springframework.stereotype.Repository;
 @ConditionalOnProperty(name = "app.repository.type", havingValue = "in-memory", matchIfMissing = true)
 public class InMemoryBaoCaoViPhamRepository implements BaoCaoViPhamRepository {
 
+    public static final String TRANG_THAI_DA_DONG = "da_dong";
+    public static final String LY_DO_DONG_TIN_DA_XOA = "tin_da_xoa";
+
     public record BaoCaoLuuTru(
             UUID id,
             UUID tinId,
@@ -84,31 +87,7 @@ public class InMemoryBaoCaoViPhamRepository implements BaoCaoViPhamRepository {
 
     public InMemoryBaoCaoViPhamRepository(InMemoryTinDangRepository tinDangRepository) {
         this.tinDangRepository = Objects.requireNonNull(tinDangRepository, "tinDangRepository không được null");
-        this.tinDangRepository.dangKyHookKhiXoaTin(this::dongBaoCaoChoXuLyKhiXoaTin);
-    }
-
-    public synchronized void dongBaoCaoChoXuLyKhiXoaTin(UUID tinId, Instant dongLuc) {
-        if (tinId == null) {
-            return;
-        }
-        Instant thoiDiemDong = dongLuc != null ? dongLuc : Instant.now();
-        for (Map.Entry<UUID, BaoCaoLuuTru> entry : baoCaoTheoId.entrySet()) {
-            BaoCaoLuuTru bc = entry.getValue();
-            if (tinId.equals(bc.tinId()) && QuyTacGuiBaoCaoViPham.TRANG_THAI_CHO_XU_LY.equals(bc.trangThai())) {
-                baoCaoTheoId.put(entry.getKey(), new BaoCaoLuuTru(
-                        bc.id(),
-                        bc.tinId(),
-                        bc.nguoiGuiId(),
-                        bc.phienBanThamChieuId(),
-                        bc.lyDo(),
-                        bc.moTa(),
-                        "da_dong",
-                        bc.guiLuc(),
-                        "tin_da_xoa",
-                        thoiDiemDong
-                ));
-            }
-        }
+        this.tinDangRepository.dangKyXuLyKhiXoaTin(this::dongBaoCaoChoXuLyKhiXoaTin);
     }
 
     @Override
@@ -223,7 +202,9 @@ public class InMemoryBaoCaoViPhamRepository implements BaoCaoViPhamRepository {
                 duLieu.lyDo(),
                 duLieu.moTa(),
                 QuyTacGuiBaoCaoViPham.TRANG_THAI_CHO_XU_LY,
-                mocHienTai
+                mocHienTai,
+                null,
+                null
         );
         baoCaoTheoId.put(baoCaoId, baoCaoMoi);
 
@@ -288,6 +269,37 @@ public class InMemoryBaoCaoViPhamRepository implements BaoCaoViPhamRepository {
         }
     }
 
+    /**
+     * Đồng bộ hành vi với PostgreSqlTinDangRepository.dongBaoCaoChoXuLy:
+     * khi chủ tin xóa tin, tự động đóng mọi báo cáo đang cho_xu_ly sang da_dong (ly_do_dong = 'tin_da_xoa').
+     */
+    public synchronized int dongBaoCaoChoXuLyKhiXoaTin(UUID tinId, Instant dongLuc) {
+        if (tinId == null) {
+            return 0;
+        }
+        Instant thoiDiemDong = dongLuc != null ? dongLuc : Instant.now();
+        int soLuongDong = 0;
+        for (Map.Entry<UUID, BaoCaoLuuTru> entry : baoCaoTheoId.entrySet()) {
+            BaoCaoLuuTru bc = entry.getValue();
+            if (tinId.equals(bc.tinId()) && QuyTacGuiBaoCaoViPham.TRANG_THAI_CHO_XU_LY.equals(bc.trangThai())) {
+                baoCaoTheoId.put(bc.id(), new BaoCaoLuuTru(
+                        bc.id(),
+                        bc.tinId(),
+                        bc.nguoiGuiId(),
+                        bc.phienBanThamChieuId(),
+                        bc.lyDo(),
+                        bc.moTa(),
+                        TRANG_THAI_DA_DONG,
+                        bc.guiLuc(),
+                        LY_DO_DONG_TIN_DA_XOA,
+                        thoiDiemDong
+                ));
+                soLuongDong++;
+            }
+        }
+        return soLuongDong;
+    }
+
     // Các phương thức hỗ trợ fixture kiểm thử in-memory
     public synchronized UUID luuAnhBangChungTamChoTest(UUID nguoiTaiId) {
         UUID anhId = UUID.randomUUID();
@@ -315,7 +327,7 @@ public class InMemoryBaoCaoViPhamRepository implements BaoCaoViPhamRepository {
     ) {
         UUID id = UUID.randomUUID();
         baoCaoTheoId.put(id, new BaoCaoLuuTru(
-                id, tinId, nguoiGuiId, phienBanThamChieuId, lyDo, null, trangThai, guiLuc
+                id, tinId, nguoiGuiId, phienBanThamChieuId, lyDo, null, trangThai, guiLuc, null, null
         ));
         return id;
     }

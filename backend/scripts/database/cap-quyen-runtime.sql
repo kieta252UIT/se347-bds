@@ -45,21 +45,25 @@ GRANT SELECT, INSERT, UPDATE ON
     se214.han_muc_thang
 TO se214_runtime;
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON se214.anh_tin TO se214_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+    se214.anh_tin,
+    se214.anh_bang_chung
+TO se214_runtime;
 GRANT SELECT, INSERT, DELETE ON se214.yeu_thich_tin TO se214_runtime;
 
--- Sprint 1 & Sprint 2 (V3 Báo cáo/Quản trị & V4 Ví/Gói đẩy tin): cấp quyền cho các bảng báo cáo, ảnh bằng chứng, ví, sổ giao dịch, lần mua gói và gói đẩy tin.
+-- Cac bang V3 (bao cao vi pham, thong bao, yeu cau khoa tai khoan) va V4 (goi day tin, vi dien tu) cho phep doc/chen/cap nhat, khong xoa.
 GRANT SELECT, INSERT, UPDATE ON
     se214.bao_cao_vi_pham,
-    se214.anh_bang_chung,
     se214.thong_bao,
-    se214.su_kien_vi_pham,
     se214.yeu_cau_khoa_tai_khoan,
     se214.goi_day_tin,
     se214.vi_dien_tu
 TO se214_runtime;
+
+-- Cac bang lich su/nhat ky chi ghi them (append-only), khong cap UPDATE/DELETE.
 GRANT SELECT, INSERT ON
     se214.su_kien_goi,
+    se214.su_kien_vi_pham,
     se214.giao_dich_vi,
     se214.lan_mua_goi,
     se214.yeu_cau_ghi,
