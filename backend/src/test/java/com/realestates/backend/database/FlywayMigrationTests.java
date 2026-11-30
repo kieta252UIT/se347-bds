@@ -61,7 +61,6 @@ class FlywayMigrationTests {
                 .isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='3' AND success"))
                 .isEqualTo(1);
-                .isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='4' AND success"))
                 .isEqualTo(1);
         assertThat(db.flyway().validateWithResult().validationSuccessful).isTrue();
