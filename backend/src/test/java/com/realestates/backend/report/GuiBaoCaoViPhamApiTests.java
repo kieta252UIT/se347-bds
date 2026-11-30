@@ -23,6 +23,7 @@ import com.realestates.backend.auth.infrastructure.InMemoryPhienXacThucRepositor
 import com.realestates.backend.auth.infrastructure.InMemoryTaiKhoanRepository;
 import com.realestates.backend.config.AuthSessionCookieConfig;
 import com.realestates.backend.exception.GlobalApiExceptionHandler;
+import com.realestates.backend.listing.application.QuanLyTinService;
 import com.realestates.backend.listing.application.TinDangService;
 import com.realestates.backend.listing.domain.ChuanHoaJson;
 import com.realestates.backend.listing.domain.DinhDangAnh;
@@ -57,6 +58,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -88,6 +95,8 @@ class GuiBaoCaoViPhamApiTests {
     private InMemoryTinDangRepository tinDangRepository;
     private InMemoryBaoCaoViPhamRepository baoCaoRepository;
     private TinDangService tinDangService;
+    private QuanLyTinService quanLyTinService;
+    private GuiBaoCaoViPhamService guiBaoCaoService;
     private MockMvc mockMvc;
     private InMemoryThongBaoRepository thongBaoRepository;
 
@@ -128,7 +137,13 @@ class GuiBaoCaoViPhamApiTests {
                 new MacDinhBanDoAdapter("sandbox"),
                 fixedClock
         );
-        GuiBaoCaoViPhamService guiBaoCaoService = new GuiBaoCaoViPhamService(
+        quanLyTinService = new QuanLyTinService(
+                permissionAndCsrfService,
+                tinDangRepository,
+                new MacDinhBanDoAdapter("sandbox"),
+                fixedClock
+        );
+        guiBaoCaoService = new GuiBaoCaoViPhamService(
                 permissionAndCsrfService,
                 baoCaoRepository,
                 fixedClock
@@ -562,6 +577,218 @@ class GuiBaoCaoViPhamApiTests {
 
         // Tổng báo cáo của R1 trên tin vẫn đúng 5 (+ 1 của R2 = 6)
         assertThat(baoCaoRepository.layBaoCaoTheoTinChoTest(tin.tinId())).hasSize(6);
+    }
+
+    @Test
+    @DisplayName("KV-BC-05 (a..d): Biên số lượng ảnh bằng chứng 0, 1, 5, 6, ảnh người khác / đã gắn và dọn ảnh tạm sang cho_don")
+    void kiemTraBienSoLuongVaQuyenAnhBangChung() throws Exception {
+        Fixture chu = taoNguoiDung(VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true);
+        Fixture r1 = taoNguoiDung(VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true);
+        Fixture r2 = taoNguoiDung(VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true);
+        TinDaTao tin = taoTinCongKhai(chu, "dang-anh-bc05");
+
+        // (a) 0 ảnh ([]) -> 201 Created
+        mockMvc.perform(yeuCauBaoCao(r1.rawSessionCookie(), tin.tinId(), "I-IMG-0",
+                        Map.of("lyDo", "Báo cáo 0 ảnh", "anhIds", List.of())))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.anhIds.length()").value(0));
+
+        // (b) 1 ảnh ([E1]) -> 201 Created, thu_tu = 1, trang_thai = da_gan
+        UUID e1 = baoCaoRepository.luuAnhBangChungTamChoTest(r1.taiKhoanId());
+        mockMvc.perform(yeuCauBaoCao(r1.rawSessionCookie(), tin.tinId(), "I-IMG-1",
+                        Map.of("lyDo", "Báo cáo 1 ảnh", "anhIds", List.of(e1.toString()))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.anhIds.length()").value(1))
+                .andExpect(jsonPath("$.anhIds[0]").value(e1.toString()));
+        assertThat(baoCaoRepository.timAnhBangChungChoTest(e1)).get()
+                .satisfies(anh -> {
+                    assertThat(anh.trangThai()).isEqualTo("da_gan");
+                    assertThat(anh.thuTu()).isEqualTo(1);
+                });
+
+        // (c) Đúng 5 ảnh ([E2..E6]) -> 201 Created, thu_tu = 1..5, trang_thai = da_gan
+        List<UUID> namAnhIds = new ArrayList<>();
+        List<String> namAnhStr = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            UUID id = baoCaoRepository.luuAnhBangChungTamChoTest(r1.taiKhoanId());
+            namAnhIds.add(id);
+            namAnhStr.add(id.toString());
+        }
+        mockMvc.perform(yeuCauBaoCao(r1.rawSessionCookie(), tin.tinId(), "I-IMG-5",
+                        Map.of("lyDo", "Báo cáo 5 ảnh", "anhIds", namAnhStr)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.anhIds.length()").value(5));
+        for (int i = 0; i < 5; i++) {
+            int expectedOrder = i + 1;
+            assertThat(baoCaoRepository.timAnhBangChungChoTest(namAnhIds.get(i))).get()
+                    .satisfies(anh -> {
+                        assertThat(anh.trangThai()).isEqualTo("da_gan");
+                        assertThat(anh.thuTu()).isEqualTo(expectedOrder);
+                    });
+        }
+
+        // (d) 6 ảnh ([E7..E12]) -> 400 DU_LIEU_KHONG_HOP_LE, không tạo báo cáo, dọn cả 6 ảnh tạm sang cho_don
+        List<UUID> sauAnhIds = new ArrayList<>();
+        List<String> sauAnhStr = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            UUID id = baoCaoRepository.luuAnhBangChungTamChoTest(r1.taiKhoanId());
+            sauAnhIds.add(id);
+            sauAnhStr.add(id.toString());
+        }
+        mockMvc.perform(yeuCauBaoCao(r1.rawSessionCookie(), tin.tinId(), "I-IMG-6",
+                        Map.of("lyDo", "Báo cáo 6 ảnh vượt trần", "anhIds", sauAnhStr)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.maLoi").value("DU_LIEU_KHONG_HOP_LE"));
+        for (UUID id : sauAnhIds) {
+            assertThat(baoCaoRepository.timAnhBangChungChoTest(id)).get()
+                    .extracting(InMemoryBaoCaoViPhamRepository.AnhBangChungLuuTru::trangThai)
+                    .isEqualTo("cho_don");
+        }
+
+        // Ảnh thuộc người khác (R2) trộn với ảnh tạm của R1 -> 400 DU_LIEU_KHONG_HOP_LE, ảnh của R1 chuyển cho_don, ảnh của R2 giữ nguyên tam
+        UUID anhCuaR1 = baoCaoRepository.luuAnhBangChungTamChoTest(r1.taiKhoanId());
+        UUID anhCuaR2 = baoCaoRepository.luuAnhBangChungTamChoTest(r2.taiKhoanId());
+        mockMvc.perform(yeuCauBaoCao(r1.rawSessionCookie(), tin.tinId(), "I-IMG-FOREIGN",
+                        Map.of("lyDo", "Báo cáo trộn ảnh người khác", "anhIds", List.of(anhCuaR1.toString(), anhCuaR2.toString()))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.maLoi").value("DU_LIEU_KHONG_HOP_LE"));
+        assertThat(baoCaoRepository.timAnhBangChungChoTest(anhCuaR1)).get()
+                .extracting(InMemoryBaoCaoViPhamRepository.AnhBangChungLuuTru::trangThai)
+                .isEqualTo("cho_don");
+        assertThat(baoCaoRepository.timAnhBangChungChoTest(anhCuaR2)).get()
+                .extracting(InMemoryBaoCaoViPhamRepository.AnhBangChungLuuTru::trangThai)
+                .isEqualTo("tam");
+
+        assertThat(baoCaoRepository.layBaoCaoTheoTinChoTest(tin.tinId())).hasSize(3);
+    }
+
+    @Test
+    @DisplayName("KV-BC-09 & KV-CT-05: Bảo toàn báo cáo B1 (V1) khi chủ sửa tin sang V2, và tự động đóng sang da_dong (tin_da_xoa) khi chủ xóa tin")
+    void kiemTraBaoToanKhiSuaTinVaDongBaoCaoKhiXoaTin() throws Exception {
+        Fixture chu = taoNguoiDung(VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true);
+        Fixture r1 = taoNguoiDung(VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true);
+        TinDaTao tin = taoTinCongKhai(chu, "dang-bc09-ct05");
+
+        // Bước 1: R1 gửi báo cáo B1 khi tin ở da_duyet (phiên bản V1)
+        String b1Resp = mockMvc.perform(yeuCauBaoCao(r1.rawSessionCookie(), tin.tinId(), "I-B1-V1",
+                        Map.of("lyDo", "Thông tin sai lệch ở V1")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.trangThai").value("cho_xu_ly"))
+                .andExpect(jsonPath("$.phienBanThamChieuId").value(tin.phienBanDaDuyetId().toString()))
+                .andReturn().getResponse().getContentAsString();
+        UUID b1Id = UUID.fromString(JsonPath.read(b1Resp, "$.baoCaoId"));
+
+        // Bước 2 (KV-BC-09): Chủ tin sửa tin tạo phiên bản V2 (cho_kiem_duyet) -> B1 vẫn giữ cho_xu_ly và phienBanThamChieuId = V1
+        UUID anhSuaId = UUID.randomUUID();
+        anhTinRepository.luuAnhTam(anhSuaId, chu.taiKhoanId(), anhSuaId + ".jpg", anhSuaId + "-d.jpg", DinhDangAnh.JPEG, 1024);
+        Map<String, Object> payloadSua = new LinkedHashMap<>();
+        payloadSua.put("phienBanDaXemId", tin.phienBanDaDuyetId().toString());
+        payloadSua.put("tieuDe", "Tiêu đề bản sửa V2 đang chờ duyệt");
+        payloadSua.put("moTa", "Mô tả bản sửa V2 chi tiết căn hộ trung tâm quận 1");
+        payloadSua.put("loaiGiaoDich", "ban");
+        payloadSua.put("loaiBds", "can_ho");
+        payloadSua.put("giaGoc", "2600000000");
+        payloadSua.put("donViGia", "vnd_tong");
+        payloadSua.put("dienTichM2", "65");
+        payloadSua.put("diaChi", "123 Lê Lợi, Quận 1");
+        payloadSua.put("khuVuc", "quan_1");
+        payloadSua.put("viDo", "10.7769");
+        payloadSua.put("kinhDo", "106.7009");
+        payloadSua.put("anhIds", List.of(anhSuaId.toString()));
+        TinGhiKetQua kqSua = quanLyTinService.suaTin(chu.rawSessionCookie(), tin.tinId(), "I-SUA-V2", "\"0\"", payloadSua);
+        assertThat(kqSua.trangThai()).isEqualTo("cho_kiem_duyet");
+
+        var danhSachSauSua = baoCaoRepository.layBaoCaoTheoTinChoTest(tin.tinId());
+        assertThat(danhSachSauSua).hasSize(1);
+        assertThat(danhSachSauSua.get(0).id()).isEqualTo(b1Id);
+        assertThat(danhSachSauSua.get(0).trangThai()).isEqualTo("cho_xu_ly");
+        assertThat(danhSachSauSua.get(0).phienBanThamChieuId()).isEqualTo(tin.phienBanDaDuyetId());
+
+        // Trong lúc V2 đang cho_kiem_duyet, báo cáo mới bị chặn 409 TRANG_THAI_KHONG_HOP_LE và không lộ tiêu đề V2
+        String resp409 = mockMvc.perform(yeuCauBaoCao(r1.rawSessionCookie(), tin.tinId(), "I-WHILE-PENDING",
+                        Map.of("lyDo", "Báo cáo khi đang chờ duyệt")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.maLoi").value("TRANG_THAI_KHONG_HOP_LE"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(resp409).doesNotContain("Tiêu đề bản sửa V2");
+
+        // Khi KDV duyệt V2 sang da_duyet -> gửi lại bằng ý định mới thành công và neo vào V2 (KV-BC-07)
+        doiTrangThaiTin(tin.tinId(), "da_duyet", kqSua.phienBanHienTaiId());
+        mockMvc.perform(yeuCauBaoCao(r1.rawSessionCookie(), tin.tinId(), "I-AFTER-V2-APPROVED",
+                        Map.of("lyDo", "Báo cáo trên V2 đã duyệt")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.phienBanThamChieuId").value(kqSua.phienBanHienTaiId().toString()));
+
+        // Bước 3 (KV-CT-05 Lịch B & Lịch A): Chủ xóa tin -> toàn bộ báo cáo cho_xu_ly tự động chuyển sang da_dong (tin_da_xoa),
+        // và yêu cầu báo cáo mới sau khi xóa bị chặn 404
+        quanLyTinService.xoaTin(chu.rawSessionCookie(), tin.tinId(), "I-XOA-TIN", "\"1\"");
+        var danhSachSauXoa = baoCaoRepository.layBaoCaoTheoTinChoTest(tin.tinId());
+        assertThat(danhSachSauXoa).hasSize(2);
+        for (var bc : danhSachSauXoa) {
+            assertThat(bc.trangThai()).isEqualTo("da_dong");
+            assertThat(bc.lyDoDong()).isEqualTo("tin_da_xoa");
+            assertThat(bc.dongLuc()).isEqualTo(T0);
+        }
+
+        mockMvc.perform(yeuCauBaoCao(r1.rawSessionCookie(), tin.tinId(), "I-AFTER-DELETE",
+                        Map.of("lyDo", "Báo cáo sau khi chủ xóa tin")))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.maLoi").value("KHONG_TIM_THAY"));
+    }
+
+    @Test
+    @DisplayName("KV-CT-01 (In-Memory Barrier): Đã có 4 báo cáo B(4), 2 yêu cầu gửi đồng thời ở biên 5 -> đúng 1 thành công (201), 1 bị chặn (429), tổng = 5")
+    void dua2BaoCaoDongThoiOBien5KhiDaCo4BaoCao() throws Exception {
+        Fixture chu = taoNguoiDung(VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true);
+        Fixture r1 = taoNguoiDung(VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true);
+        TinDaTao tin = taoTinCongKhai(chu, "dang-ct01-inmem");
+
+        for (int i = 1; i <= 4; i++) {
+            baoCaoRepository.luuBaoCaoChoTest(
+                    tin.tinId(), r1.taiKhoanId(), tin.phienBanDaDuyetId(), "Lý do " + i, "cho_xu_ly",
+                    T0.minusSeconds(i * 600L)
+            );
+        }
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicInteger soThanhCong = new AtomicInteger();
+        AtomicInteger soBiChan429 = new AtomicInteger();
+
+        try {
+            List<Future<?>> futures = new ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                final int idx = i;
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    start.await(5, TimeUnit.SECONDS);
+                    try {
+                        guiBaoCaoService.guiBaoCao(
+                                r1.rawSessionCookie(),
+                                tin.tinId(),
+                                "I-CT01-MEM-" + idx,
+                                Map.of("lyDo", "Báo cáo đua biên 5 #" + idx)
+                        );
+                        soThanhCong.incrementAndGet();
+                    } catch (com.realestates.backend.report.exception.ReportRateLimitExceededException ex) {
+                        soBiChan429.incrementAndGet();
+                    }
+                    return null;
+                }));
+            }
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            for (Future<?> f : futures) {
+                f.get(10, TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(soThanhCong.get()).isEqualTo(1);
+        assertThat(soBiChan429.get()).isEqualTo(1);
+        assertThat(baoCaoRepository.layBaoCaoTheoTinChoTest(tin.tinId())).hasSize(5);
     }
 
     @Test

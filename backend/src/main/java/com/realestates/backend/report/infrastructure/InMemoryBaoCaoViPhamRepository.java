@@ -45,6 +45,18 @@ public class InMemoryBaoCaoViPhamRepository implements BaoCaoViPhamRepository, A
             String lyDoDong,
             Instant dongLuc
     ) {
+        public BaoCaoLuuTru(
+                UUID id,
+                UUID tinId,
+                UUID nguoiGuiId,
+                UUID phienBanThamChieuId,
+                String lyDo,
+                String moTa,
+                String trangThai,
+                Instant guiLuc
+        ) {
+            this(id, tinId, nguoiGuiId, phienBanThamChieuId, lyDo, moTa, trangThai, guiLuc, null, null);
+        }
     }
 
     public record AnhBangChungLuuTru(

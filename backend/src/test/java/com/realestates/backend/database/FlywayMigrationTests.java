@@ -131,6 +131,73 @@ class FlywayMigrationTests {
     }
 
     @Test
+    void v3OutOfOrderUpgradeAfterV4PreservesExistingWalletAndBoostPurchaseData() throws Exception {
+        db.resetSchema();
+        copyMigration("V1__khoi_tao_schema_sprint_1.sql");
+        copyMigration("V4__vi_dien_tu_so_giao_dich_va_lan_mua_goi.sql");
+
+        // Bước 1: Áp V1 -> V4 như trạng thái nhánh main sau khi merge PR #26
+        Flyway.configure()
+                .configuration(db.flyway(temporaryLocation()).getConfiguration())
+                .load()
+                .migrate();
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='1' AND success"))
+                .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='4' AND success"))
+                .isEqualTo(1);
+
+        // Bước 2: Chèn dữ liệu mua gói và cộng dồn gói có sẵn trên V4 (mua_moi, cong_don, mua_goi, cong_don_goi)
+        UUID owner = createAccount();
+        Listing listing = createListing(owner);
+        UUID goiId = UUID.randomUUID();
+        execute("""
+                INSERT INTO se214.goi_day_tin (id, tin_id, trang_thai, thoi_luong_con_lai, het_han_luc)
+                VALUES ('%s', '%s', 'dang_hoat_dong', interval '37 days', CURRENT_TIMESTAMP + interval '37 days')
+                """.formatted(goiId, listing.id()));
+        execute("""
+                INSERT INTO se214.su_kien_goi (id, goi_id, nguoi_thuc_hien_id, loai, thoi_luong_truoc, thoi_luong_sau)
+                VALUES ('%s', '%s', '%s', 'mua_moi', interval '0 seconds', interval '7 days'),
+                       ('%s', '%s', '%s', 'cong_don', interval '7 days', interval '37 days')
+                """.formatted(UUID.randomUUID(), goiId, owner, UUID.randomUUID(), goiId, owner));
+        execute("""
+                INSERT INTO se214.nhat_ky_kiem_toan (id, nguoi_thuc_hien_id, tin_id, phien_ban_tin_id, hanh_dong, du_lieu_truoc_sau)
+                VALUES ('%s', '%s', '%s', '%s', 'mua_goi', '{}'::jsonb),
+                       ('%s', '%s', '%s', '%s', 'cong_don_goi', '{}'::jsonb)
+                """.formatted(UUID.randomUUID(), owner, listing.id(), listing.version(),
+                        UUID.randomUUID(), owner, listing.id(), listing.version()));
+
+        // Bước 3: Bổ sung V3 và chạy Flyway với outOfOrder=true (như cấu hình application.yaml)
+        copyMigration("V3__bao_cao_vi_pham_yeu_cau_khoa_va_quan_tri.sql");
+        var outOfOrderResult = Flyway.configure()
+                .configuration(db.flyway(temporaryLocation()).getConfiguration())
+                .outOfOrder(true)
+                .load()
+                .migrate();
+        assertThat(outOfOrderResult.migrationsExecuted).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='3' AND success"))
+                .isEqualTo(1);
+
+        // Bước 4: Xác nhận các bản ghi cũ còn nguyên và sau khi áp V3 vẫn chèn mới được mua_moi/cong_don/mua_goi/cong_don_goi
+        assertThat(count("SELECT count(*) FROM se214.su_kien_goi WHERE loai IN ('mua_moi', 'cong_don')"))
+                .isEqualTo(2);
+        assertThat(count("SELECT count(*) FROM se214.nhat_ky_kiem_toan WHERE hanh_dong IN ('mua_goi', 'cong_don_goi')"))
+                .isEqualTo(2);
+
+        execute("""
+                INSERT INTO se214.su_kien_goi (id, goi_id, nguoi_thuc_hien_id, loai, thoi_luong_truoc, thoi_luong_sau)
+                VALUES ('%s', '%s', '%s', 'cong_don', interval '37 days', interval '44 days')
+                """.formatted(UUID.randomUUID(), goiId, owner));
+        execute("""
+                INSERT INTO se214.nhat_ky_kiem_toan (id, nguoi_thuc_hien_id, tin_id, phien_ban_tin_id, hanh_dong, du_lieu_truoc_sau)
+                VALUES ('%s', '%s', '%s', NULL, 'cong_don_goi', '{}'::jsonb)
+                """.formatted(UUID.randomUUID(), owner, listing.id()));
+        assertThat(count("SELECT count(*) FROM se214.su_kien_goi WHERE loai IN ('mua_moi', 'cong_don')"))
+                .isEqualTo(3);
+        assertThat(count("SELECT count(*) FROM se214.nhat_ky_kiem_toan WHERE hanh_dong IN ('mua_goi', 'cong_don_goi')"))
+                .isEqualTo(3);
+    }
+
+    @Test
     void failedMigrationRollsBackDdlAndData() throws Exception {
         createAccount();
         String version = db.flyway().info().current().getVersion() + ".1";
