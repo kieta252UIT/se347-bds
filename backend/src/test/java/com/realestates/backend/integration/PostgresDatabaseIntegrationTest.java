@@ -30,7 +30,7 @@ class PostgresDatabaseIntegrationTest {
     private JdbcTemplate jdbcTemplate;
 
     @Test
-    @DisplayName("FLYWAY-01: Schema PostgreSQL 17 được khởi tạo đầy đủ 16 bảng nghiệp vụ cốt lõi (V1 + V3)")
+    @DisplayName("FLYWAY-01: Schema PostgreSQL 17 được khởi tạo đầy đủ các bảng nghiệp vụ cốt lõi (12 bảng Sprint 1 + 4 bảng V3 + 3 bảng V4 = 19 bảng)")
     void flywayShouldInitializeCoreTables() {
         List<String> tableNames = jdbcTemplate.queryForList(
                 "SELECT table_name FROM information_schema.tables WHERE table_schema = 'se214' " +
@@ -54,7 +54,10 @@ class PostgresDatabaseIntegrationTest {
                 "anh_bang_chung",
                 "thong_bao",
                 "su_kien_vi_pham",
-                "yeu_cau_khoa_tai_khoan"
+                "yeu_cau_khoa_tai_khoan",
+                "vi_dien_tu",
+                "giao_dich_vi",
+                "lan_mua_goi"
         );
     }
 

@@ -40,7 +40,7 @@ class FlywayMigrationTests {
     }
 
     @Test
-    void emptyDatabaseHasV1AndV3BusinessTables() throws Exception {
+    void emptyDatabaseHasV1V3AndV4BusinessTables() throws Exception {
         var names = new ArrayList<String>();
         try (var connection = db.connect(); var statement = connection.createStatement();
              var result = statement.executeQuery("""
@@ -52,10 +52,13 @@ class FlywayMigrationTests {
         assertThat(names).contains("tai_khoan", "phien_xac_thuc", "tin_bat_dong_san",
                 "phien_ban_tin", "anh_tin", "han_muc_thang", "yeu_thich_tin", "goi_day_tin",
                 "su_kien_goi", "bao_cao_vi_pham", "yeu_cau_ghi", "nhat_ky_kiem_toan",
-                "anh_bang_chung", "thong_bao", "su_kien_vi_pham", "yeu_cau_khoa_tai_khoan");
+                "anh_bang_chung", "thong_bao", "su_kien_vi_pham", "yeu_cau_khoa_tai_khoan",
+                "vi_dien_tu", "giao_dich_vi", "lan_mua_goi");
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='1' AND success"))
                 .isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='3' AND success"))
+                .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='4' AND success"))
                 .isEqualTo(1);
         assertThat(db.flyway().validateWithResult().validationSuccessful).isTrue();
     }
@@ -102,6 +105,8 @@ class FlywayMigrationTests {
         db.flyway().migrate();
 
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='3' AND success"))
+                .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='4' AND success"))
                 .isEqualTo(1);
         assertThat(count("""
                 SELECT count(*) FROM se214.bao_cao_vi_pham
@@ -262,16 +267,26 @@ class FlywayMigrationTests {
         reject("23514", "INSERT INTO se214.yeu_cau_ghi(id,tai_khoan_id,loai_thao_tac,ma_y_dinh,du_lieu_bam,trang_thai_xu_ly) "
                 + "VALUES ('" + UUID.randomUUID() + "','" + reporter + "','gui_bao_cao','key-bc-bad','hash-bad','hoan_tat')");
 
-        // Chèn báo cáo và ảnh bằng chứng hợp lệ
+        // Chèn báo cáo và ảnh bằng chứng hợp lệ (JPEG 10MB, PNG, WebP)
         UUID reportId = UUID.randomUUID();
         execute("INSERT INTO se214.bao_cao_vi_pham(id,tin_id,nguoi_gui_id,phien_ban_tham_chieu_id,ly_do,mo_ta,trang_thai) "
                 + "VALUES ('" + reportId + "','" + listing.id() + "','" + reporter + "','" + listing.version() + "','Tin giả','Mô tả chi tiết','cho_xu_ly')");
         UUID evidenceId = UUID.randomUUID();
         execute("INSERT INTO se214.anh_bang_chung(id,nguoi_tai_id,bao_cao_id,khoa_tep_goc,mime_type,kich_thuoc_byte,thu_tu,trang_thai) "
                 + "VALUES ('" + evidenceId + "','" + reporter + "','" + reportId + "','ev-1.jpg','image/jpeg',10000000,1,'da_gan')");
-        // Ảnh bằng chứng vượt 10MB hoặc thu_tu = 6 bị từ chối
+        execute("INSERT INTO se214.anh_bang_chung(id,nguoi_tai_id,bao_cao_id,khoa_tep_goc,mime_type,kich_thuoc_byte,thu_tu,trang_thai) "
+                + "VALUES ('" + UUID.randomUUID() + "','" + reporter + "','" + reportId + "','ev-2.png','image/png',4096,2,'da_gan')");
+        execute("INSERT INTO se214.anh_bang_chung(id,nguoi_tai_id,bao_cao_id,khoa_tep_goc,mime_type,kich_thuoc_byte,thu_tu,trang_thai) "
+                + "VALUES ('" + UUID.randomUUID() + "','" + reporter + "','" + reportId + "','ev-3.webp','image/webp',4096,3,'da_gan')");
+        // Ảnh bằng chứng vượt 10MB (10.000.001 byte), thu_tu = 6, hoặc mime_type = application/pdf bị từ chối (KV-BC-05, KV-BC-06)
         reject("23514", "UPDATE se214.anh_bang_chung SET kich_thuoc_byte=10000001 WHERE id='" + evidenceId + "'");
         reject("23514", "UPDATE se214.anh_bang_chung SET thu_tu=6 WHERE id='" + evidenceId + "'");
+        reject("23514", "UPDATE se214.anh_bang_chung SET mime_type='application/pdf' WHERE id='" + evidenceId + "'");
+
+        // Ràng buộc V4 (Ví điện tử & Sổ giao dịch): chặn âm số dư ví và chặn 2 gói chưa kết thúc trên cùng 1 tin
+        UUID walletId = UUID.randomUUID();
+        execute("INSERT INTO se214.vi_dien_tu(id,tai_khoan_id,so_du_vnd) VALUES ('" + walletId + "','" + owner + "',500000)");
+        reject("23514", "UPDATE se214.vi_dien_tu SET so_du_vnd=-1 WHERE id='" + walletId + "'");
     }
 
     private String temporaryLocation() {
