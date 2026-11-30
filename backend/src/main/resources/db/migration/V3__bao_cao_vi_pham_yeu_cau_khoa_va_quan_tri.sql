@@ -168,15 +168,23 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_yeu_cau_khoa_cho_admin
 CREATE INDEX IF NOT EXISTS ix_yeu_cau_khoa_tai_khoan
     ON se214.yeu_cau_khoa_tai_khoan(tai_khoan_bi_de_xuat_id, tao_luc DESC);
 
--- 6. MO RONG se214.su_kien_goi CHO NHANH GO TIN VI PHAM (UC-14a)
+-- 6. MO RONG se214.su_kien_goi CHO NHANH GO TIN VI PHAM (UC-14a) & GIU TUONG THICH VOI V4 (mua_moi, cong_don, het_han)
 ALTER TABLE se214.su_kien_goi DROP CONSTRAINT IF EXISTS su_kien_goi_loai_check;
 ALTER TABLE se214.su_kien_goi DROP CONSTRAINT IF EXISTS ck_su_kien_goi_loai;
 ALTER TABLE se214.su_kien_goi
     ADD CONSTRAINT ck_su_kien_goi_loai CHECK (
-        loai IN ('tam_dung', 'chay_tiep', 'ket_thuc_do_xoa', 'ket_thuc_do_go_vi_pham')
+        loai IN (
+            'tam_dung',
+            'chay_tiep',
+            'ket_thuc_do_xoa',
+            'ket_thuc_do_go_vi_pham',
+            'mua_moi',
+            'cong_don',
+            'het_han'
+        )
     );
 
--- 7. MO RONG se214.nhat_ky_kiem_toan CHO BAO CAO & QUAN TRI
+-- 7. MO RONG se214.nhat_ky_kiem_toan CHO BAO CAO & QUAN TRI & GIU TUONG THICH VOI V4 (mua_goi, cong_don_goi)
 ALTER TABLE se214.nhat_ky_kiem_toan ALTER COLUMN tin_id DROP NOT NULL;
 ALTER TABLE se214.nhat_ky_kiem_toan
     ADD COLUMN IF NOT EXISTS tai_khoan_muc_tieu_id uuid REFERENCES se214.tai_khoan(id) ON DELETE RESTRICT;
@@ -212,7 +220,9 @@ ALTER TABLE se214.nhat_ky_kiem_toan
             'cap_nhat_tai_khoan',
             'khoa_tai_khoan',
             'tu_choi_khoa_tai_khoan',
-            'mo_khoa_tai_khoan'
+            'mo_khoa_tai_khoan',
+            'mua_goi',
+            'cong_don_goi'
         )
     );
 

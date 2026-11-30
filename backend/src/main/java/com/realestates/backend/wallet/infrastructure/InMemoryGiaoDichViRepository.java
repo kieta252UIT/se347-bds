@@ -2,13 +2,14 @@ package com.realestates.backend.wallet.infrastructure;
 
 import com.realestates.backend.wallet.domain.GiaoDichVi;
 import com.realestates.backend.wallet.domain.GiaoDichViRepository;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Repository;
@@ -17,7 +18,7 @@ import org.springframework.stereotype.Repository;
 @ConditionalOnProperty(name = "app.repository.type", havingValue = "in-memory", matchIfMissing = true)
 public class InMemoryGiaoDichViRepository implements GiaoDichViRepository {
 
-    private final ConcurrentMap<UUID, GiaoDichVi> storeById = new ConcurrentHashMap<>();
+    private final Map<UUID, GiaoDichVi> storeById = new LinkedHashMap<>();
 
     @Override
     public synchronized Optional<GiaoDichVi> findByViIdAndLoaiAndMaYDinh(UUID viId, String loai, String maYDinh) {
@@ -38,8 +39,14 @@ public class InMemoryGiaoDichViRepository implements GiaoDichViRepository {
         if (viId == null) {
             return List.of();
         }
-        return storeById.values().stream()
-                .filter(gd -> gd.viId().equals(viId))
+        List<GiaoDichVi> matched = new ArrayList<>();
+        for (GiaoDichVi gd : storeById.values()) {
+            if (gd.viId().equals(viId)) {
+                matched.add(gd);
+            }
+        }
+        java.util.Collections.reverse(matched);
+        return matched.stream()
                 .sorted(Comparator.comparing(GiaoDichVi::thoiDiemGhiNhan).reversed())
                 .toList();
     }
@@ -49,8 +56,14 @@ public class InMemoryGiaoDichViRepository implements GiaoDichViRepository {
         if (viId == null || trangThai == null) {
             return List.of();
         }
-        return storeById.values().stream()
-                .filter(gd -> gd.viId().equals(viId) && gd.trangThai().equalsIgnoreCase(trangThai.trim()))
+        List<GiaoDichVi> matched = new ArrayList<>();
+        for (GiaoDichVi gd : storeById.values()) {
+            if (gd.viId().equals(viId) && gd.trangThai().equalsIgnoreCase(trangThai.trim())) {
+                matched.add(gd);
+            }
+        }
+        java.util.Collections.reverse(matched);
+        return matched.stream()
                 .sorted(Comparator.comparing(GiaoDichVi::thoiDiemGhiNhan).reversed())
                 .toList();
     }
