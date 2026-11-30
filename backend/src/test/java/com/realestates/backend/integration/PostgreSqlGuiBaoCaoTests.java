@@ -7,31 +7,49 @@ import static org.mockito.Mockito.when;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.fail;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.realestates.backend.auth.application.AuthBrowserSessionLifecyclePort;
 import com.realestates.backend.auth.application.CurrentPermissionAndCsrfService;
+import com.realestates.backend.auth.controller.CsrfAndOriginProtectionFilter;
 import com.realestates.backend.auth.domain.PhienXacThuc;
 import com.realestates.backend.auth.domain.PhienXacThucRepository;
 import com.realestates.backend.auth.domain.TaiKhoan;
 import com.realestates.backend.auth.domain.TaiKhoanRepository;
 import com.realestates.backend.auth.domain.TrangThaiTaiKhoan;
 import com.realestates.backend.auth.domain.VaiTroTaiKhoan;
+import com.realestates.backend.auth.exception.AuthExceptionHandler;
+import com.realestates.backend.auth.exception.AuthSessionSecurityExceptionHandler;
+import com.realestates.backend.auth.infrastructure.PostgreSqlPhienXacThucRepository;
+import com.realestates.backend.auth.infrastructure.PostgreSqlTaiKhoanRepository;
+import com.realestates.backend.config.AuthSessionCookieConfig;
 import com.realestates.backend.database.TestDatabaseSettings;
+import com.realestates.backend.exception.GlobalApiExceptionHandler;
 import com.realestates.backend.listing.application.BanDoPort;
 import com.realestates.backend.listing.application.QuanLyTinService;
 import com.realestates.backend.listing.application.TinDangService;
 import com.realestates.backend.listing.domain.AnhTinRepository;
+import com.realestates.backend.listing.domain.ChuanHoaJson;
 import com.realestates.backend.listing.domain.DinhDangAnh;
 import com.realestates.backend.listing.domain.TinDangRepository;
 import com.realestates.backend.listing.dto.TinGhiKetQua;
+import com.realestates.backend.listing.exception.ListingExceptionHandler;
 import com.realestates.backend.listing.exception.ListingNotFoundException;
 import com.realestates.backend.report.application.GuiBaoCaoViPhamService;
+import com.realestates.backend.report.controller.BaoCaoViPhamController;
 import com.realestates.backend.report.domain.BaoCaoViPhamRepository;
 import com.realestates.backend.report.dto.BaoCaoGhiKetQua;
 import com.realestates.backend.report.exception.ReportConflictException;
+import com.realestates.backend.report.exception.ReportExceptionHandler;
 import com.realestates.backend.report.exception.ReportRateLimitExceededException;
 import com.realestates.backend.report.infrastructure.PostgreSqlBaoCaoViPhamRepository;
+import jakarta.servlet.http.Cookie;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -51,14 +69,22 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest(properties = "app.repository.type=postgres")
 @ContextConfiguration(initializers = TestDatabaseSettings.SpringInitializer.class)
@@ -95,6 +121,12 @@ class PostgreSqlGuiBaoCaoTests {
 
     @Autowired
     private BaoCaoViPhamRepository baoCaoViPhamRepository;
+
+    @Autowired
+    private AuthSessionCookieConfig authSessionCookieConfig;
+
+    private static final String ORIGIN = "https://localhost";
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private GuiBaoCaoViPhamService reportService(Instant moc) {
         return new GuiBaoCaoViPhamService(
@@ -310,6 +342,158 @@ class PostgreSqlGuiBaoCaoTests {
                 anhTamBiChan
         );
         assertThat(trangThaiAnhBiChan).isEqualTo("cho_don");
+    }
+
+    @Test
+    @DisplayName("PostgreSQL thật với đúng role se214_runtime: Gửi báo cáo mới qua API trả 201, 2 yêu cầu đồng thời cùng key/payload trả cùng baoCaoId (1 bản ghi), khác payload trả 409 XUNG_DOT_MA_Y_DINH")
+    void guiBaoCaoMoiReplayDongThoiVaXungDotKeyBangRoleSe214RuntimeQuaApi() throws Exception {
+        TaiKhoanSession chu = taoTaiKhoanVaPhien(VaiTroTaiKhoan.NGUOI_DUNG);
+        TaiKhoanSession kdv = taoTaiKhoanVaPhien(VaiTroTaiKhoan.KIEM_DUYET_VIEN);
+        TaiKhoanSession r1 = taoTaiKhoanVaPhien(VaiTroTaiKhoan.NGUOI_DUNG);
+        TinDaTao tin = taoTinDaDuyet(chu, kdv, "pg-bc-runtime-role");
+        UUID anhTam1 = taoAnhBangChungTam(r1.taiKhoan().getId());
+        UUID anhTam2 = taoAnhBangChungTam(r1.taiKhoan().getId());
+
+        // Áp quyền của se214_runtime giống hệt backend/scripts/database/cap-quyen-runtime.sql
+        // (trong đó se214.yeu_cau_ghi chỉ có SELECT, INSERT — không có UPDATE/DELETE)
+        apQuyenRoleSe214RuntimeTrenSchemaHienTai();
+
+        DataSource runtimeDataSource = taoDataSourceChayBangRoleSe214Runtime(jdbcTemplate.getDataSource());
+        JdbcTemplate runtimeJdbcTemplate = new JdbcTemplate(runtimeDataSource);
+
+        // Xác nhận kết nối từ runtimeDataSource thực sự chạy dưới current_user = 'se214_runtime'
+        // và không có quyền UPDATE hay SELECT ... FOR UPDATE trên se214.yeu_cau_ghi (SQLState 42501)
+        String currentRole = runtimeJdbcTemplate.queryForObject("SELECT current_user", String.class);
+        assertThat(currentRole).isEqualTo("se214_runtime");
+        Boolean coQuyenUpdateYeuCauGhi = runtimeJdbcTemplate.queryForObject(
+                "SELECT has_table_privilege('se214_runtime', 'se214.yeu_cau_ghi', 'UPDATE')",
+                Boolean.class
+        );
+        assertThat(coQuyenUpdateYeuCauGhi).isFalse();
+
+        CurrentPermissionAndCsrfService runtimePermissionService = new CurrentPermissionAndCsrfService(
+                new PostgreSqlTaiKhoanRepository(runtimeJdbcTemplate),
+                new PostgreSqlPhienXacThucRepository(runtimeJdbcTemplate),
+                sessionLifecyclePort,
+                List.of(ORIGIN),
+                null,
+                new TransactionTemplate(new DataSourceTransactionManager(runtimeDataSource))
+        );
+        PostgreSqlBaoCaoViPhamRepository runtimeBaoCaoRepository =
+                new PostgreSqlBaoCaoViPhamRepository(runtimeJdbcTemplate);
+        GuiBaoCaoViPhamService runtimeReportService = new GuiBaoCaoViPhamService(
+                runtimePermissionService,
+                runtimeBaoCaoRepository,
+                Clock.fixed(T0, ZoneOffset.UTC)
+        );
+        BaoCaoViPhamController runtimeController = new BaoCaoViPhamController(
+                runtimeReportService,
+                authSessionCookieConfig,
+                OBJECT_MAPPER
+        );
+        MockMvc runtimeMockMvc = MockMvcBuilders.standaloneSetup(runtimeController)
+                .addFilters(new CsrfAndOriginProtectionFilter(runtimePermissionService, authSessionCookieConfig))
+                .setControllerAdvice(
+                        new ReportExceptionHandler(),
+                        new ListingExceptionHandler(),
+                        new AuthExceptionHandler(),
+                        new AuthSessionSecurityExceptionHandler(),
+                        new GlobalApiExceptionHandler()
+                )
+                .build();
+
+        String csrfToken = sessionLifecyclePort.issueSessionCsrfToken(r1.rawCookie());
+        Cookie sessionCookie = new Cookie(authSessionCookieConfig.getSessionCookieName(), r1.rawCookie());
+        Cookie csrfCookie = new Cookie(authSessionCookieConfig.getCsrfCookieName(), csrfToken);
+
+        // 1. Gửi báo cáo mới qua API bằng role se214_runtime -> 201 Created
+        String body1Json = ChuanHoaJson.toJsonString(Map.of(
+                "lyDo", "Báo cáo mới qua role se214_runtime",
+                "moTa", "Kiểm chứng không dính lỗi 42501 trên yeu_cau_ghi",
+                "anhIds", List.of(anhTam1.toString())
+        ));
+        MvcResult createRes = runtimeMockMvc.perform(post("/api/listings/{listingId}/reports", tin.tinId())
+                        .header(HttpHeaders.ORIGIN, ORIGIN)
+                        .header("X-CSRF-Token", csrfToken)
+                        .header(GuiBaoCaoViPhamService.HEADER_IDEMPOTENCY_KEY, "runtime-new-key-1")
+                        .cookie(sessionCookie, csrfCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body1Json))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.trangThai").value("cho_xu_ly"))
+                .andExpect(jsonPath("$.phienBanThamChieuId").value(tin.phienBanId().toString()))
+                .andReturn();
+        JsonNode createNode = OBJECT_MAPPER.readTree(createRes.getResponse().getContentAsString(StandardCharsets.UTF_8));
+        UUID baoCao1Id = UUID.fromString(createNode.get("baoCaoId").asString());
+        assertThat(baoCao1Id).isNotNull();
+
+        // 2. Hai yêu cầu đồng thời cùng Idempotency-Key và cùng payload qua API với role se214_runtime ->
+        //    cả hai đều nhận 201 Created với cùng baoCaoId và chỉ tạo đúng 1 báo cáo
+        String bodyConcurrentJson = ChuanHoaJson.toJsonString(Map.of(
+                "lyDo", "Báo cáo đồng thời cùng key dưới role se214_runtime",
+                "moTa", "Hai luồng gửi cùng lúc với cùng Idempotency-Key",
+                "anhIds", List.of(anhTam2.toString())
+        ));
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        List<UUID> concurrentIds = Collections.synchronizedList(new ArrayList<>());
+        List<Integer> concurrentStatuses = Collections.synchronizedList(new ArrayList<>());
+        try {
+            List<Future<?>> futures = new ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+                    MvcResult res = runtimeMockMvc.perform(post("/api/listings/{listingId}/reports", tin.tinId())
+                                    .header(HttpHeaders.ORIGIN, ORIGIN)
+                                    .header("X-CSRF-Token", csrfToken)
+                                    .header(GuiBaoCaoViPhamService.HEADER_IDEMPOTENCY_KEY, "runtime-concurrent-key")
+                                    .cookie(sessionCookie, csrfCookie)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content(bodyConcurrentJson))
+                            .andReturn();
+                    concurrentStatuses.add(res.getResponse().getStatus());
+                    JsonNode node = OBJECT_MAPPER.readTree(res.getResponse().getContentAsString(StandardCharsets.UTF_8));
+                    concurrentIds.add(UUID.fromString(node.get("baoCaoId").asString()));
+                    return null;
+                }));
+            }
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            for (Future<?> f : futures) {
+                f.get(15, TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(concurrentStatuses).containsExactly(201, 201);
+        assertThat(concurrentIds).hasSize(2);
+        assertThat(concurrentIds.get(0)).isEqualTo(concurrentIds.get(1));
+
+        Integer totalReportsInDb = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM se214.bao_cao_vi_pham WHERE tin_id = ? AND nguoi_gui_id = ?",
+                Integer.class,
+                tin.tinId(),
+                r1.taiKhoan().getId()
+        );
+        assertThat(totalReportsInDb).isEqualTo(2);
+
+        // 3. Gửi lại cùng Idempotency-Key nhưng khác payload dưới role se214_runtime -> 409 XUNG_DOT_MA_Y_DINH
+        String bodyConflictJson = ChuanHoaJson.toJsonString(Map.of(
+                "lyDo", "Nội dung báo cáo khác nhưng trùng Idempotency-Key",
+                "moTa", "Phải trả về 409 XUNG_DOT_MA_Y_DINH"
+        ));
+        runtimeMockMvc.perform(post("/api/listings/{listingId}/reports", tin.tinId())
+                        .header(HttpHeaders.ORIGIN, ORIGIN)
+                        .header("X-CSRF-Token", csrfToken)
+                        .header(GuiBaoCaoViPhamService.HEADER_IDEMPOTENCY_KEY, "runtime-concurrent-key")
+                        .cookie(sessionCookie, csrfCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(bodyConflictJson))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.maLoi").value(ReportConflictException.MA_LOI_XUNG_DOT_MA_Y_DINH));
     }
 
     @Test
@@ -715,6 +899,94 @@ class PostgreSqlGuiBaoCaoTests {
             L ketQuaThua,
             Throwable loiThua
     ) {
+    }
+
+    private void apQuyenRoleSe214RuntimeTrenSchemaHienTai() {
+        jdbcTemplate.execute("""
+                DO $runtime_grant$
+                BEGIN
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'se214_runtime') THEN
+                        CREATE ROLE se214_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+                    END IF;
+                END
+                $runtime_grant$
+                """);
+        jdbcTemplate.execute("REVOKE ALL ON SCHEMA se214 FROM PUBLIC, se214_runtime");
+        jdbcTemplate.execute("GRANT USAGE ON SCHEMA se214 TO se214_runtime");
+        jdbcTemplate.execute("REVOKE ALL ON ALL TABLES IN SCHEMA se214 FROM PUBLIC, se214_runtime");
+        jdbcTemplate.execute("REVOKE ALL ON ALL SEQUENCES IN SCHEMA se214 FROM PUBLIC, se214_runtime");
+        jdbcTemplate.execute("""
+                GRANT SELECT, INSERT, UPDATE ON
+                    se214.tai_khoan,
+                    se214.phien_xac_thuc,
+                    se214.tin_bat_dong_san,
+                    se214.phien_ban_tin,
+                    se214.han_muc_thang,
+                    se214.bao_cao_vi_pham,
+                    se214.thong_bao,
+                    se214.yeu_cau_khoa_tai_khoan,
+                    se214.goi_day_tin,
+                    se214.vi_dien_tu
+                TO se214_runtime
+                """);
+        jdbcTemplate.execute("""
+                GRANT SELECT, INSERT, UPDATE, DELETE ON
+                    se214.anh_tin,
+                    se214.anh_bang_chung
+                TO se214_runtime
+                """);
+        jdbcTemplate.execute("GRANT SELECT, INSERT, DELETE ON se214.yeu_thich_tin TO se214_runtime");
+        jdbcTemplate.execute("""
+                GRANT SELECT, INSERT ON
+                    se214.su_kien_goi,
+                    se214.su_kien_vi_pham,
+                    se214.giao_dich_vi,
+                    se214.lan_mua_goi,
+                    se214.yeu_cau_ghi,
+                    se214.nhat_ky_kiem_toan
+                TO se214_runtime
+                """);
+    }
+
+    private DataSource taoDataSourceChayBangRoleSe214Runtime(DataSource delegate) {
+        return (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (proxy, method, args) -> {
+                    if ("getConnection".equals(method.getName())) {
+                        Connection rawConn = (Connection) method.invoke(delegate, args);
+                        try (Statement st = rawConn.createStatement()) {
+                            st.execute("SET ROLE se214_runtime");
+                        }
+                        return bocKetNoiResetRoleKhiDong(rawConn);
+                    }
+                    return method.invoke(delegate, args);
+                }
+        );
+    }
+
+    private Connection bocKetNoiResetRoleKhiDong(Connection rawConn) {
+        return (Connection) Proxy.newProxyInstance(
+                Connection.class.getClassLoader(),
+                new Class<?>[]{Connection.class},
+                (proxy, method, args) -> {
+                    if ("close".equals(method.getName())) {
+                        try {
+                            if (!rawConn.isClosed()) {
+                                if (!rawConn.getAutoCommit()) {
+                                    rawConn.rollback();
+                                }
+                                try (Statement st = rawConn.createStatement()) {
+                                    st.execute("RESET ROLE");
+                                }
+                            }
+                        } catch (Exception ignored) {
+                            // Bỏ qua lỗi khi đóng kết nối trả về pool
+                        }
+                    }
+                    return method.invoke(rawConn, args);
+                }
+        );
     }
 
     private UUID taoAnhBangChungTam(UUID nguoiTaiId) {
