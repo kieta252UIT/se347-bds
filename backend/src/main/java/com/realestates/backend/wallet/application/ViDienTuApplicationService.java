@@ -2,11 +2,14 @@ package com.realestates.backend.wallet.application;
 
 import com.realestates.backend.auth.application.CurrentPermissionAndCsrfService;
 import com.realestates.backend.auth.domain.PrincipalPhienHienTai;
+import com.realestates.backend.auth.domain.VaiTroTaiKhoan;
+import com.realestates.backend.auth.exception.InsufficientPermissionException;
 import com.realestates.backend.wallet.domain.GiaoDichVi;
 import com.realestates.backend.wallet.domain.GiaoDichViRepository;
 import com.realestates.backend.wallet.domain.ViDienTu;
 import com.realestates.backend.wallet.domain.ViDienTuRepository;
 import com.realestates.backend.wallet.dto.ViDienTuResponse;
+import com.realestates.backend.wallet.exception.TestBalanceSeedDisabledException;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -14,6 +17,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,14 +28,24 @@ public class ViDienTuApplicationService {
     private final ViDienTuRepository viDienTuRepository;
     private final GiaoDichViRepository giaoDichViRepository;
     private final Clock clock;
+    private final boolean allowTestBalanceSeed;
 
     @Autowired
     public ViDienTuApplicationService(
             CurrentPermissionAndCsrfService permissionAndCsrfService,
             ViDienTuRepository viDienTuRepository,
+            GiaoDichViRepository giaoDichViRepository,
+            @Value("${app.wallet.allow-test-balance-seed:false}") boolean allowTestBalanceSeed
+    ) {
+        this(permissionAndCsrfService, viDienTuRepository, giaoDichViRepository, Clock.systemUTC(), allowTestBalanceSeed);
+    }
+
+    public ViDienTuApplicationService(
+            CurrentPermissionAndCsrfService permissionAndCsrfService,
+            ViDienTuRepository viDienTuRepository,
             GiaoDichViRepository giaoDichViRepository
     ) {
-        this(permissionAndCsrfService, viDienTuRepository, giaoDichViRepository, Clock.systemUTC());
+        this(permissionAndCsrfService, viDienTuRepository, giaoDichViRepository, Clock.systemUTC(), false);
     }
 
     public ViDienTuApplicationService(
@@ -40,14 +54,32 @@ public class ViDienTuApplicationService {
             GiaoDichViRepository giaoDichViRepository,
             Clock clock
     ) {
+        this(permissionAndCsrfService, viDienTuRepository, giaoDichViRepository, clock, true);
+    }
+
+    public ViDienTuApplicationService(
+            CurrentPermissionAndCsrfService permissionAndCsrfService,
+            ViDienTuRepository viDienTuRepository,
+            GiaoDichViRepository giaoDichViRepository,
+            Clock clock,
+            boolean allowTestBalanceSeed
+    ) {
         this.permissionAndCsrfService = Objects.requireNonNull(permissionAndCsrfService, "permissionAndCsrfService không được null");
         this.viDienTuRepository = Objects.requireNonNull(viDienTuRepository, "viDienTuRepository không được null");
         this.giaoDichViRepository = Objects.requireNonNull(giaoDichViRepository, "giaoDichViRepository không được null");
         this.clock = Objects.requireNonNull(clock, "clock không được null");
+        this.allowTestBalanceSeed = allowTestBalanceSeed;
+    }
+
+    public boolean isAllowTestBalanceSeed() {
+        return allowTestBalanceSeed;
     }
 
     public ViDienTuResponse layViCuaToi(String rawSessionCookie) {
         PrincipalPhienHienTai principal = permissionAndCsrfService.kiemTraPhienVaQuyenHienTai(rawSessionCookie);
+        if (principal.getVaiTro() != VaiTroTaiKhoan.NGUOI_DUNG) {
+            throw new InsufficientPermissionException("Chỉ tài khoản Người dùng mới được sử dụng ví điện tử cá nhân.");
+        }
 
         UUID taiKhoanId = principal.getTaiKhoanId();
         ViDienTu vi = viDienTuRepository.findByTaiKhoanId(taiKhoanId)
@@ -80,6 +112,12 @@ public class ViDienTuApplicationService {
     @Transactional(rollbackFor = Exception.class)
     public ViDienTuResponse khoiTaoSoDuThu(String rawSessionCookie, BigDecimal soTien, String ghiChu) {
         PrincipalPhienHienTai principal = permissionAndCsrfService.kiemTraPhienVaQuyenHienTai(rawSessionCookie);
+        if (principal.getVaiTro() != VaiTroTaiKhoan.NGUOI_DUNG) {
+            throw new InsufficientPermissionException("Chỉ tài khoản Người dùng mới được thao tác trên ví điện tử cá nhân.");
+        }
+        if (!allowTestBalanceSeed) {
+            throw new TestBalanceSeedDisabledException();
+        }
         BigDecimal amount = (soTien != null && soTien.compareTo(BigDecimal.ZERO) > 0)
                 ? soTien
                 : new BigDecimal("500000");
@@ -96,6 +134,9 @@ public class ViDienTuApplicationService {
         Objects.requireNonNull(soTien, "soTien không được null");
         if (soTien.compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalArgumentException("Số tiền khởi tạo phải lớn hơn 0");
+        }
+        if (soTien.stripTrailingZeros().scale() > 0) {
+            throw new IllegalArgumentException("Số tiền khởi tạo phải là số nguyên VND");
         }
 
         Instant now = clock.instant();

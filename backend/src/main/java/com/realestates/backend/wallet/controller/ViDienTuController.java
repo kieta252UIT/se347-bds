@@ -19,7 +19,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/api/wallet")
+@RequestMapping("/api")
 public class ViDienTuController {
 
     private final ViDienTuApplicationService viDienTuApplicationService;
@@ -34,7 +34,7 @@ public class ViDienTuController {
     }
 
     @GetMapping(
-            value = "/me",
+            value = {"/me/wallet", "/wallet/me"},
             produces = MediaType.APPLICATION_JSON_VALUE
     )
     public ResponseEntity<ViDienTuResponse> layViCuaToi(HttpServletRequest request) {
@@ -50,8 +50,7 @@ public class ViDienTuController {
     }
 
     @PostMapping(
-            value = "/seed-test-balance",
-            consumes = MediaType.APPLICATION_JSON_VALUE,
+            value = {"/me/wallet/seed-test-balance", "/wallet/seed-test-balance"},
             produces = MediaType.APPLICATION_JSON_VALUE
     )
     public ResponseEntity<ViDienTuResponse> khoiTaoSoDuThu(

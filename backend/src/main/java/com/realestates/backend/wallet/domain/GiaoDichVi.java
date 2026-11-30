@@ -15,11 +15,47 @@ public record GiaoDichVi(
         BigDecimal soDuTruoc,
         BigDecimal soDuSau,
         String maYDinh,
+        String duLieuBam,
+        String ketQuaJson,
         UUID giaoDichGocId,
         String maThuTienCong,
         Instant thoiDiemGhiNhan,
         String ghiChu
 ) {
+    public GiaoDichVi(
+            UUID id,
+            UUID viId,
+            String loai,
+            String trangThai,
+            String chieuBienDong,
+            BigDecimal soTien,
+            BigDecimal soDuTruoc,
+            BigDecimal soDuSau,
+            String maYDinh,
+            UUID giaoDichGocId,
+            String maThuTienCong,
+            Instant thoiDiemGhiNhan,
+            String ghiChu
+    ) {
+        this(
+                id,
+                viId,
+                loai,
+                trangThai,
+                chieuBienDong,
+                soTien,
+                soDuTruoc,
+                soDuSau,
+                maYDinh,
+                null,
+                null,
+                giaoDichGocId,
+                maThuTienCong,
+                thoiDiemGhiNhan,
+                ghiChu
+        );
+    }
+
     public GiaoDichVi {
         Objects.requireNonNull(id, "id không được null");
         Objects.requireNonNull(viId, "viId không được null");
@@ -33,6 +69,9 @@ public record GiaoDichVi(
 
         if (soTien.compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalArgumentException("Số tiền giao dịch phải lớn hơn 0");
+        }
+        if (soTien.stripTrailingZeros().scale() > 0) {
+            throw new IllegalArgumentException("Số tiền giao dịch phải là số nguyên VND");
         }
         if (soDuTruoc.compareTo(BigDecimal.ZERO) < 0 || soDuSau.compareTo(BigDecimal.ZERO) < 0) {
             throw new IllegalArgumentException("Số dư trước và sau không được âm");
@@ -49,8 +88,36 @@ public record GiaoDichVi(
             String ghiChu,
             Instant thoiDiem
     ) {
-        return new GiaoDichVi(
+        return taoButToanTruTienCoSnapshot(
                 UUID.randomUUID(),
+                viId,
+                loai,
+                soTien,
+                soDuTruoc,
+                soDuSau,
+                maYDinh,
+                null,
+                null,
+                ghiChu,
+                thoiDiem
+        );
+    }
+
+    public static GiaoDichVi taoButToanTruTienCoSnapshot(
+            UUID giaoDichId,
+            UUID viId,
+            String loai,
+            BigDecimal soTien,
+            BigDecimal soDuTruoc,
+            BigDecimal soDuSau,
+            String maYDinh,
+            String duLieuBam,
+            String ketQuaJson,
+            String ghiChu,
+            Instant thoiDiem
+    ) {
+        return new GiaoDichVi(
+                giaoDichId != null ? giaoDichId : UUID.randomUUID(),
                 viId,
                 loai,
                 "thanh_cong",
@@ -59,6 +126,8 @@ public record GiaoDichVi(
                 soDuTruoc,
                 soDuSau,
                 maYDinh,
+                duLieuBam,
+                ketQuaJson,
                 null,
                 null,
                 thoiDiem != null ? thoiDiem : Instant.now(),
@@ -86,6 +155,8 @@ public record GiaoDichVi(
                 soDuTruoc,
                 soDuSau,
                 maYDinh,
+                null,
+                null,
                 null,
                 null,
                 thoiDiem != null ? thoiDiem : Instant.now(),

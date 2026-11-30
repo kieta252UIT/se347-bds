@@ -2,11 +2,7 @@ package com.realestates.backend.wallet.infrastructure;
 
 import com.realestates.backend.wallet.domain.ViDienTu;
 import com.realestates.backend.wallet.domain.ViDienTuRepository;
-import java.math.BigDecimal;
-import java.sql.ResultSet;
-import java.sql.SQLException;
 import java.sql.Timestamp;
-import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -99,7 +95,7 @@ public class PostgreSqlViDienTuRepository implements ViDienTuRepository {
         String sql = """
             INSERT INTO se214.vi_dien_tu (id, tai_khoan_id, so_du_vnd, tao_luc, cap_nhat_luc)
             VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT (id) DO UPDATE SET
+            ON CONFLICT (tai_khoan_id) DO UPDATE SET
                 so_du_vnd = EXCLUDED.so_du_vnd,
                 cap_nhat_luc = EXCLUDED.cap_nhat_luc
         """;
@@ -111,6 +107,6 @@ public class PostgreSqlViDienTuRepository implements ViDienTuRepository {
                 Timestamp.from(vi.taoLuc()),
                 Timestamp.from(vi.capNhatLuc())
         );
-        return vi;
+        return findByTaiKhoanId(vi.taiKhoanId()).orElse(vi);
     }
 }

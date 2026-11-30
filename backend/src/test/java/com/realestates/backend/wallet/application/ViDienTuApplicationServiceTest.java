@@ -5,11 +5,11 @@ import static org.mockito.Mockito.*;
 
 import com.realestates.backend.auth.application.CurrentPermissionAndCsrfService;
 import com.realestates.backend.auth.domain.PrincipalPhienHienTai;
-import com.realestates.backend.auth.domain.TaiKhoan;
 import com.realestates.backend.auth.domain.TrangThaiTaiKhoan;
 import com.realestates.backend.auth.domain.VaiTroTaiKhoan;
 import com.realestates.backend.wallet.domain.ViDienTu;
 import com.realestates.backend.wallet.dto.ViDienTuResponse;
+import com.realestates.backend.wallet.exception.TestBalanceSeedDisabledException;
 import com.realestates.backend.wallet.infrastructure.InMemoryGiaoDichViRepository;
 import com.realestates.backend.wallet.infrastructure.InMemoryViDienTuRepository;
 import java.math.BigDecimal;
@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 class ViDienTuApplicationServiceTest {
@@ -42,7 +43,8 @@ class ViDienTuApplicationServiceTest {
                 permissionAndCsrfService,
                 viDienTuRepository,
                 giaoDichViRepository,
-                fixedClock
+                fixedClock,
+                true
         );
 
         userId = UUID.randomUUID();
@@ -94,7 +96,7 @@ class ViDienTuApplicationServiceTest {
     }
 
     @Test
-    void testKhoiTaoSoDuThuQuaCookie() {
+    void testKhoiTaoSoDuThuQuaCookie_KhiChoPhepMoPhongKiemThu() {
         when(permissionAndCsrfService.kiemTraPhienVaQuyenHienTai("valid-cookie")).thenReturn(principal);
         ViDienTuResponse response = viDienTuApplicationService.khoiTaoSoDuThu("valid-cookie", new BigDecimal("500000"), "Nạp số dư thử nghiệm");
 
@@ -106,5 +108,25 @@ class ViDienTuApplicationServiceTest {
 
         boolean nhatQuan = viDienTuApplicationService.kiemToanNhatQuanSoDu(response.viId());
         assertTrue(nhatQuan, "Số dư ví sau khi khởi tạo qua cookie phải nhất quán");
+    }
+
+    @Test
+    @DisplayName("Review PR #21 Điểm 2: Chặn thao tác tự cộng số dư thử qua API trong cấu hình sản phẩm thông thường (allow-test-balance-seed=false)")
+    void testKhoiTaoSoDuThuQuaCookie_BiChanTrongCauHinhThongThuong() {
+        ViDienTuApplicationService prodService = new ViDienTuApplicationService(
+                permissionAndCsrfService,
+                viDienTuRepository,
+                giaoDichViRepository
+        );
+        assertFalse(prodService.isAllowTestBalanceSeed(), "Cấu hình mặc định phải tắt quyền tự cộng số dư thử qua API");
+
+        when(permissionAndCsrfService.kiemTraPhienVaQuyenHienTai("valid-cookie")).thenReturn(principal);
+
+        TestBalanceSeedDisabledException ex = assertThrows(
+                TestBalanceSeedDisabledException.class,
+                () -> prodService.khoiTaoSoDuThu("valid-cookie", new BigDecimal("500000"), "Cố tình tự nạp số dư")
+        );
+        assertEquals("KHONG_CHO_PHEP_KHOI_TAO_SO_DU_THU", ex.getMaLoi());
+        assertTrue(viDienTuRepository.findByTaiKhoanId(userId).isEmpty(), "Không được tạo ví hoặc cộng tiền khi bị chặn");
     }
 }

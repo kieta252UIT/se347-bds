@@ -17,11 +17,12 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/api/listings/{listingId}/packages")
+@RequestMapping("/api/listings/{listingId}")
 public class QuanLyGoiDayTinController {
 
     private final QuanLyGoiDayTinApplicationService quanLyGoiDayTinApplicationService;
@@ -36,7 +37,7 @@ public class QuanLyGoiDayTinController {
     }
 
     @GetMapping(
-            value = "/current",
+            value = {"/boost-quote", "/packages/current"},
             produces = MediaType.APPLICATION_JSON_VALUE
     )
     public ResponseEntity<ThongTinMuaGoiResponse> layThongTinGoiVaSoDu(
@@ -58,13 +59,14 @@ public class QuanLyGoiDayTinController {
     }
 
     @PostMapping(
-            value = "/purchase",
+            value = {"/boost-purchases", "/packages/purchase"},
             consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE
     )
     public ResponseEntity<KetQuaMuaGoiResponse> muaGoi(
             HttpServletRequest request,
             @PathVariable("listingId") UUID tinId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKeyHeader,
             @RequestBody YeuCauMuaGoiRequest yeuCau
     ) {
         String rawSessionCookie = AuthCsrfAndMeController.docGiaTriCookie(
@@ -74,6 +76,7 @@ public class QuanLyGoiDayTinController {
         KetQuaMuaGoiResponse response = quanLyGoiDayTinApplicationService.muaGoi(
                 rawSessionCookie,
                 tinId,
+                idempotencyKeyHeader,
                 yeuCau
         );
         return ResponseEntity.ok()
