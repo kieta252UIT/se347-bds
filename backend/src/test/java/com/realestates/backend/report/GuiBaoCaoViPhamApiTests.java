@@ -77,6 +77,10 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import tools.jackson.databind.ObjectMapper;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.util.Arrays;
+import javax.imageio.ImageIO;
 
 class GuiBaoCaoViPhamApiTests {
 
@@ -281,6 +285,33 @@ class GuiBaoCaoViPhamApiTests {
                 .andExpect(header().string(HttpHeaders.VARY, HttpHeaders.COOKIE));
         kiemTraAnhKhongTimThay(docAnh(url, chu));
         kiemTraAnhKhongTimThay(docAnh(url, admin));
+    }
+
+    @Test
+    void kiemTraMultipartKvBc06() throws Exception {
+        Fixture gui = taoNguoiDung(VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true);
+        var pixel = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB);
+        for (String format : List.of("jpeg", "png")) {
+            var bytes = new ByteArrayOutputStream();
+            ImageIO.write(pixel, format, bytes);
+            byte[] anh = bytes.toByteArray();
+            var tep = new MockMultipartFile("tep", "anh." + format, "image/" + format, anh);
+            mockMvc.perform(taiAnh(gui, tep)).andExpect(status().isCreated());
+            if ("png".equals(format)) {
+                for (int size : List.of(10_000_000, 10_000_001)) {
+                    var padded = new MockMultipartFile("tep", "bien.png", "image/png",
+                            Arrays.copyOf(anh, size));
+                    mockMvc.perform(taiAnh(gui, padded))
+                            .andExpect(size == 10_000_000 ? status().isCreated() : status().isBadRequest());
+                }
+            }
+        }
+        for (String mime : List.of("application/pdf", "image/jpeg")) {
+            var tep = new MockMultipartFile("tep", "image/jpeg".equals(mime) ? "gia.jpg" : "tep.pdf",
+                    mime, "%PDF-1.7".getBytes(StandardCharsets.US_ASCII));
+            mockMvc.perform(taiAnh(gui, tep)).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.maLoi").value("DU_LIEU_KHONG_HOP_LE"));
+        }
     }
 
     private MockMultipartHttpServletRequestBuilder taiAnh(Fixture fixture, MockMultipartFile tep) {

@@ -61,6 +61,7 @@ public class InMemoryBaoCaoViPhamRepository implements BaoCaoViPhamRepository, A
 
     public record AnhBangChungLuuTru(
             AnhTam tep,
+            Instant taoLuc,
             UUID baoCaoId,
             Integer thuTu,
             String trangThai
@@ -95,9 +96,30 @@ public class InMemoryBaoCaoViPhamRepository implements BaoCaoViPhamRepository, A
     }
 
     @Override
+    public synchronized List<AnhChoDon> chonAnhChoDon(Instant hetHan) {
+        List<AnhChoDon> ketQua = new ArrayList<>();
+        for (var entry : anhBangChungTheoId.entrySet()) {
+            var anh = entry.getValue();
+            if ("tam".equals(anh.trangThai()) && !anh.taoLuc().isAfter(hetHan)) {
+                entry.setValue(new AnhBangChungLuuTru(anh.tep(), anh.taoLuc(), null, null, "cho_don"));
+            } else if (!"cho_don".equals(anh.trangThai())) {
+                continue;
+            }
+            ketQua.add(new AnhChoDon(entry.getKey(), anh.tep().khoaTep()));
+            if (ketQua.size() == 100) break;
+        }
+        return ketQua;
+    }
+
+    @Override
+    public synchronized void xoaMetadataChoDon(UUID id) {
+        anhBangChungTheoId.computeIfPresent(id, (key, anh) -> "cho_don".equals(anh.trangThai()) ? null : anh);
+    }
+
+    @Override
     public synchronized void luuAnhTam(AnhTam anh) {
         if (anhBangChungTheoId.putIfAbsent(anh.id(),
-                new AnhBangChungLuuTru(anh, null, null, MaTranQuyenSprint2.ANH_TAM)) != null) {
+                new AnhBangChungLuuTru(anh, Instant.now(), null, null, MaTranQuyenSprint2.ANH_TAM)) != null) {
             throw new IllegalStateException("ID ảnh bằng chứng đã tồn tại.");
         }
     }
@@ -243,7 +265,7 @@ public class InMemoryBaoCaoViPhamRepository implements BaoCaoViPhamRepository, A
             UUID anhId = anhIds.get(i);
             AnhBangChungLuuTru cu = anhBangChungTheoId.get(anhId);
             anhBangChungTheoId.put(anhId, new AnhBangChungLuuTru(
-                    cu.tep(),
+                    cu.tep(), cu.taoLuc(),
                     baoCaoId,
                     i + 1,
                     MaTranQuyenSprint2.ANH_DA_GAN
@@ -289,7 +311,7 @@ public class InMemoryBaoCaoViPhamRepository implements BaoCaoViPhamRepository, A
                     && MaTranQuyenSprint2.ANH_TAM.equals(anh.trangThai())
                     && anh.baoCaoId() == null) {
                 anhBangChungTheoId.put(anhId, new AnhBangChungLuuTru(
-                        anh.tep(),
+                        anh.tep(), anh.taoLuc(),
                         null,
                         null,
                         "cho_don"

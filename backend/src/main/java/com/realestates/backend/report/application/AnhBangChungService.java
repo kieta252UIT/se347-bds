@@ -23,6 +23,10 @@ import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import java.time.Duration;
+import java.time.Instant;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
 
 @Service
 public class AnhBangChungService {
@@ -44,6 +48,24 @@ public class AnhBangChungService {
         this.quyen = quyen;
         this.repository = repository;
         this.storage = storage.port();
+    }
+
+    @Value("${app.images.temp-ttl-minutes:1440}")
+    private long ttlPhut;
+
+    @Scheduled(
+            fixedDelayString = "${app.images.cleanup-interval-ms:300000}",
+            initialDelayString = "${app.images.cleanup-initial-delay-ms:60000}")
+    public void donDepAnhDinhKy() {
+        var hetHan = Instant.now().minus(Duration.ofMinutes(Math.max(0, ttlPhut)));
+        for (var anh : repository.chonAnhChoDon(hetHan)) {
+            try {
+                storage.xoaNeuTonTai(anh.khoaTep());
+                repository.xoaMetadataChoDon(anh.id());
+            } catch (RuntimeException ex) {
+                log.warn("Chưa dọn được ảnh bằng chứng {}", anh.id(), ex);
+            }
+        }
     }
 
     public AnhTamKetQua taiAnh(String cookie, Supplier<TepTaiLen> docTep) {

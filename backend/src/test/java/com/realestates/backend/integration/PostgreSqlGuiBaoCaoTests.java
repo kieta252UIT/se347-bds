@@ -164,6 +164,15 @@ class PostgreSqlGuiBaoCaoTests {
         assertThat(service.docAnh(anhId, chu.rawCookie())).isEmpty();
         assertThat(service.docAnh(anhId, admin.rawCookie())).isEmpty();
 
+        UUID hetHan = taoAnhBangChungTam(gui.taiKhoan().getId());
+        UUID moi = service.taiAnh(gui.rawCookie(), () -> new TepTaiLen(webp, "image/webp")).id();
+        assertThat(anhBangChungRepository.chonAnhChoDon(T0)).extracting(AnhBangChungRepository.AnhChoDon::id)
+                .contains(hetHan).doesNotContain(moi, anhId);
+        anhBangChungRepository.xoaMetadataChoDon(hetHan);
+        assertThat(anhBangChungRepository.timAnhDeDoc(hetHan)).isEmpty();
+        assertThat(service.docAnh(moi, gui.rawCookie())).isPresent();
+        assertThat(service.docAnh(anhId, gui.rawCookie())).isPresent();
+
         UUID phieuId = UUID.randomUUID();
         jdbcTemplate.update("""
                 INSERT INTO se214.yeu_cau_khoa_tai_khoan

@@ -24,6 +24,8 @@ import java.io.IOException;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import java.util.UUID;
+import java.util.List;
 
 class AnhBangChungServiceUnitTest {
 
@@ -58,6 +60,17 @@ class AnhBangChungServiceUnitTest {
         assertThatThrownBy(() -> service.taiAnh("cookie", () -> new TepTaiLen(anhHopLe, "application/pdf")))
                 .isInstanceOf(AuthValidationException.class);
         verifyNoInteractions(repository, storage);
+    }
+
+    @Test
+    void giuMetadataDeThuLaiKhiStorageLoi() {
+        var anh = new AnhBangChungRepository.AnhChoDon(UUID.randomUUID(), "reports/test.png");
+        when(repository.chonAnhChoDon(any())).thenReturn(List.of(anh));
+        when(storage.xoaNeuTonTai(anh.khoaTep())).thenThrow(new IllegalStateException("storage")).thenReturn(true);
+        service.donDepAnhDinhKy();
+        org.mockito.Mockito.verify(repository, org.mockito.Mockito.never()).xoaMetadataChoDon(any());
+        service.donDepAnhDinhKy();
+        org.mockito.Mockito.verify(repository).xoaMetadataChoDon(anh.id());
     }
 
     private static byte[] png(int width) throws IOException {

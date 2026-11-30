@@ -7,6 +7,9 @@ import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
 
 @Repository
 @ConditionalOnProperty(name = "app.repository.type", havingValue = "postgres")
@@ -16,6 +19,26 @@ public class PostgreSqlAnhBangChungRepository implements AnhBangChungRepository 
 
     public PostgreSqlAnhBangChungRepository(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    @Override
+    public List<AnhChoDon> chonAnhChoDon(Instant hetHan) {
+        return jdbc.query("""
+                WITH ung_vien AS (
+                    SELECT id FROM se214.anh_bang_chung
+                    WHERE trang_thai = 'cho_don' OR (trang_thai = 'tam' AND tao_luc <= ?)
+                    ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED
+                )
+                UPDATE se214.anh_bang_chung a SET trang_thai = 'cho_don'
+                FROM ung_vien u WHERE a.id = u.id
+                RETURNING a.id, a.khoa_tep_goc
+                """, (rs, n) -> new AnhChoDon(rs.getObject("id", UUID.class), rs.getString("khoa_tep_goc")),
+                Timestamp.from(hetHan));
+    }
+
+    @Override
+    public void xoaMetadataChoDon(UUID id) {
+        jdbc.update("DELETE FROM se214.anh_bang_chung WHERE id = ? AND trang_thai = 'cho_don'", id);
     }
 
     @Override
