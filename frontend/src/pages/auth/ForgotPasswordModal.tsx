@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { authService } from "@/services/authService";
 import { LockIcon, EyeIcon, EyeOffIcon } from "@/components/auth/AuthIcons";
+import { useAuthStore } from "@/stores/useAuthStore";
 
 type Step = "email" | "otp";
 
@@ -66,9 +67,24 @@ export default function ForgotPasswordModal({ onClose, onSwitchToRegister }: For
         otp: otp.trim(),
         matKhauMoi: newPassword,
       });
+
+      // Reset thu hồi tất cả phiên của tài khoản ở backend. Logout thêm một lần
+      // để xóa cookie phiên của riêng browser hiện tại, kể cả nếu browser đang
+      // đăng nhập một tài khoản khác.
+      try {
+        await authService.logout();
+        useAuthStore.getState().clearAuth();
+      } catch {
+        setMessage({
+          type: "success",
+          text: "Mật khẩu đã được đặt lại. Phiên ở trình duyệt này chưa đăng xuất hoàn tất; hãy kiểm tra tài khoản hiện tại rồi chủ động đăng xuất nếu cần.",
+        });
+        return;
+      }
+
       setMessage({
         type: "success",
-        text: "Mật khẩu đã được đặt lại thành công! Bạn có thể đăng nhập bằng mật khẩu mới.",
+        text: "Mật khẩu đã được đặt lại và phiên ở trình duyệt này đã đăng xuất. Các phiên cũ khác cũng đã bị thu hồi; bạn có thể đăng nhập bằng mật khẩu mới.",
       });
     } catch (err: unknown) {
       const errObj = err as { message?: string; thongDiep?: string };
