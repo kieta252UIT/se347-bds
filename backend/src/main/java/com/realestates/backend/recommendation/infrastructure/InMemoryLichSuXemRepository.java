@@ -3,7 +3,6 @@ package com.realestates.backend.recommendation.infrastructure;
 import com.realestates.backend.recommendation.domain.LichSuXem;
 import com.realestates.backend.recommendation.domain.LichSuXemRepository;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -17,8 +16,17 @@ public class InMemoryLichSuXemRepository implements LichSuXemRepository {
     private final CopyOnWriteArrayList<LichSuXem> store = new CopyOnWriteArrayList<>();
 
     @Override
-    public void save(LichSuXem lichSu) {
-        if (lichSu != null) {
+    public synchronized void save(LichSuXem lichSu) {
+        if (lichSu == null) {
+            return;
+        }
+        // TS2-09: Cùng tài khoản xem cùng tin nhiều lần trong một ngày theo giờ Việt Nam chỉ ghi 1 dòng
+        boolean daTonTai = store.stream().anyMatch(ls ->
+                ls.taiKhoanId().equals(lichSu.taiKhoanId())
+                && ls.tinId().equals(lichSu.tinId())
+                && ls.ngayXem().equals(lichSu.ngayXem())
+        );
+        if (!daTonTai) {
             store.add(lichSu);
         }
     }

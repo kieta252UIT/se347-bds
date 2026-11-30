@@ -20,11 +20,14 @@ CREATE INDEX IF NOT EXISTS ix_diem_goi_y_diem
     ON se214.diem_goi_y(tai_khoan_id, diem DESC);
 
 -- 2. BẢNG LỊCH SỬ TƯƠNG TÁC XEM TIN
+-- Theo TS2-09: Cùng tài khoản xem cùng tin nhiều lần trong một ngày theo giờ Việt Nam chỉ ghi 1 dòng
 CREATE TABLE IF NOT EXISTS se214.lich_su_xem (
     id uuid PRIMARY KEY,
     tai_khoan_id uuid NOT NULL REFERENCES se214.tai_khoan(id) ON DELETE CASCADE,
     tin_id uuid NOT NULL REFERENCES se214.tin_bat_dong_san(id) ON DELETE CASCADE,
-    thoi_diem_xem timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
+    thoi_diem_xem timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ngay_xem date NOT NULL DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Ho_Chi_Minh')::date,
+    CONSTRAINT uq_lich_su_xem_ngay UNIQUE (tai_khoan_id, tin_id, ngay_xem)
 );
 
 CREATE INDEX IF NOT EXISTS ix_lich_su_xem_tai_khoan 

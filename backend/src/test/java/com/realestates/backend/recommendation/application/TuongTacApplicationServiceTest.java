@@ -2,23 +2,34 @@ package com.realestates.backend.recommendation.application;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.*;
 
 import com.realestates.backend.auth.application.CurrentPermissionAndCsrfService;
 import com.realestates.backend.auth.domain.PrincipalPhienHienTai;
+import com.realestates.backend.auth.domain.ThaoTacNghiepVu;
 import com.realestates.backend.auth.domain.TrangThaiTaiKhoan;
 import com.realestates.backend.auth.domain.VaiTroTaiKhoan;
+import com.realestates.backend.auth.exception.InsufficientPermissionException;
+import com.realestates.backend.auth.exception.UnauthenticatedSessionException;
 import com.realestates.backend.listing.exception.ListingNotFoundException;
 import com.realestates.backend.recommendation.domain.LichSuXem;
 import com.realestates.backend.recommendation.domain.LichSuXemRepository;
-import com.realestates.backend.recommendation.dto.GhiNhanTuongTacRequest;
 import com.realestates.backend.recommendation.infrastructure.InMemoryLichSuXemRepository;
 import com.realestates.backend.recommendation.infrastructure.KiemTraTinChoGoiYPort;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -28,30 +39,19 @@ class TuongTacApplicationServiceTest {
     private CurrentPermissionAndCsrfService permissionService;
     private LichSuXemRepository lichSuXemRepository;
     private KiemTraTinChoGoiYPort kiemTraTinPort;
-    private Clock fixedClock;
-
-    private TuongTacApplicationService tuongTacService;
 
     private final Instant now = Instant.parse("2026-11-24T10:00:00Z");
     private UUID userId;
-    private PrincipalPhienHienTai principal;
+    private PrincipalPhienHienTai principalUser;
 
     @BeforeEach
     void setUp() {
         permissionService = mock(CurrentPermissionAndCsrfService.class);
-        lichSuXemRepository = spy(new InMemoryLichSuXemRepository());
+        lichSuXemRepository = new InMemoryLichSuXemRepository();
         kiemTraTinPort = mock(KiemTraTinChoGoiYPort.class);
-        fixedClock = Clock.fixed(now, ZoneOffset.UTC);
-
-        tuongTacService = new TuongTacApplicationService(
-                permissionService,
-                lichSuXemRepository,
-                kiemTraTinPort,
-                fixedClock
-        );
 
         userId = UUID.randomUUID();
-        principal = new PrincipalPhienHienTai(
+        principalUser = new PrincipalPhienHienTai(
                 UUID.randomUUID(),
                 userId,
                 "cookie_hash",
@@ -65,62 +65,187 @@ class TuongTacApplicationServiceTest {
         );
     }
 
-    @Test
-    @DisplayName("Quyền Khách: Xem tin công khai hợp lệ -> không lưu vào CSDL lich_su_xem")
-    void testTuongTac_KhachVangLai_TinCongKhai_KhongGhiDB() {
-        UUID tinId = UUID.randomUUID();
-        when(kiemTraTinPort.kiemTraTinHopLeCongKhai(tinId, now)).thenReturn(true);
-        when(permissionService.phanGiaiPrincipalTuyChonChoYeuCauCongKhai(null)).thenReturn(Optional.empty());
-
-        GhiNhanTuongTacRequest request = new GhiNhanTuongTacRequest(tinId, "xem");
-        boolean ketQua = tuongTacService.ghiNhanTuongTac(null, request);
-
-        assertFalse(ketQua, "Khách xem tin công khai phải trả về false");
-        verify(lichSuXemRepository, never()).save(any(LichSuXem.class));
+    private TuongTacApplicationService createService(Instant instant) {
+        return new TuongTacApplicationService(
+                permissionService,
+                lichSuXemRepository,
+                kiemTraTinPort,
+                Clock.fixed(instant, ZoneOffset.UTC)
+        );
     }
 
     @Test
-    @DisplayName("Quyền Người dùng: Xem tin công khai hợp lệ -> lưu lịch sử tương tác vào CSDL")
-    void testTuongTac_NguoiDungDangNhap_TinCongKhai_GhiNhanVaoDB() {
+    @DisplayName("Quyền Khách: Chưa đăng nhập khi xem tin -> ném UnauthenticatedSessionException (401)")
+    void testGhiNhanLuotXem_KhachChuaDangNhap_Nem401() {
         UUID tinId = UUID.randomUUID();
-        when(kiemTraTinPort.kiemTraTinHopLeCongKhai(tinId, now)).thenReturn(true);
-        when(permissionService.phanGiaiPrincipalTuyChonChoYeuCauCongKhai("valid-cookie"))
-                .thenReturn(Optional.of(principal));
+        when(permissionService.kiemTraQuyenThaoTac(isNull(), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
+                .thenThrow(new UnauthenticatedSessionException());
 
-        GhiNhanTuongTacRequest request = new GhiNhanTuongTacRequest(tinId, "xem");
-        boolean ketQua = tuongTacService.ghiNhanTuongTac("valid-cookie", request);
+        TuongTacApplicationService service = createService(now);
 
-        assertTrue(ketQua, "Người dùng đăng nhập phải trả về true");
-        verify(lichSuXemRepository, times(1)).save(any(LichSuXem.class));
+        assertThrows(UnauthenticatedSessionException.class, () ->
+                service.ghiNhanLuotXem(null, tinId)
+        );
 
-        var lichSu = lichSuXemRepository.findByTaiKhoanId(userId);
-        assertEquals(1, lichSu.size());
-        assertEquals(tinId, lichSu.getFirst().tinId());
-        assertEquals(userId, lichSu.getFirst().taiKhoanId());
-        assertEquals(now, lichSu.getFirst().thoiDiemXem());
+        assertTrue(lichSuXemRepository.findByTaiKhoanId(userId).isEmpty(), "Không được ghi vào CSDL khi chưa đăng nhập");
     }
 
     @Test
-    @DisplayName("BR-01: Tin không công khai hợp lệ (bị gỡ hoặc chủ bị khóa) -> ném ListingNotFoundException")
-    void testTuongTac_TinKhongCongKhaiHoacKhongTonTai_NemListingNotFoundException() {
-        UUID tinBiGoId = UUID.randomUUID();
-        // Tin không hợp lệ BR-01
-        when(kiemTraTinPort.kiemTraTinHopLeCongKhai(tinBiGoId, now)).thenReturn(false);
+    @DisplayName("Quyền KDV: Phiên Kiểm duyệt viên không được ghi lịch sử xem -> ném InsufficientPermissionException (403)")
+    void testGhiNhanLuotXem_KiemDuyetVien_Nem403() {
+        UUID tinId = UUID.randomUUID();
+        when(permissionService.kiemTraQuyenThaoTac(eq("kdv-cookie"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
+                .thenThrow(new InsufficientPermissionException("Vai trò kiem_duyet_vien không được phép thực hiện thao tác GHI_NHAN_LUOT_XEM_TIN."));
 
-        GhiNhanTuongTacRequest request = new GhiNhanTuongTacRequest(tinBiGoId, "xem");
+        TuongTacApplicationService service = createService(now);
+
+        assertThrows(InsufficientPermissionException.class, () ->
+                service.ghiNhanLuotXem("kdv-cookie", tinId)
+        );
+
+        assertTrue(lichSuXemRepository.findByTaiKhoanId(userId).isEmpty(), "KDV không được ghi lịch sử xem tin");
+    }
+
+    @Test
+    @DisplayName("Quyền QTV: Phiên Quản trị viên không được ghi lịch sử xem -> ném InsufficientPermissionException (403)")
+    void testGhiNhanLuotXem_QuanTriVien_Nem403() {
+        UUID tinId = UUID.randomUUID();
+        when(permissionService.kiemTraQuyenThaoTac(eq("qtv-cookie"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
+                .thenThrow(new InsufficientPermissionException("Vai trò quan_tri_vien không được phép thực hiện thao tác GHI_NHAN_LUOT_XEM_TIN."));
+
+        TuongTacApplicationService service = createService(now);
+
+        assertThrows(InsufficientPermissionException.class, () ->
+                service.ghiNhanLuotXem("qtv-cookie", tinId)
+        );
+
+        assertTrue(lichSuXemRepository.findByTaiKhoanId(userId).isEmpty(), "QTV không được ghi lịch sử xem tin");
+    }
+
+    @Test
+    @DisplayName("Quyền Người dùng: Người dùng hợp lệ xem tin công khai -> ghi nhận thành công vào CSDL (200)")
+    void testGhiNhanLuotXem_NguoiDung_ThanhCong() {
+        UUID tinId = UUID.randomUUID();
+        when(permissionService.kiemTraQuyenThaoTac(eq("user-cookie"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
+                .thenReturn(principalUser);
+        when(kiemTraTinPort.kiemTraTinHopLeCongKhai(tinId, now)).thenReturn(true);
+
+        TuongTacApplicationService service = createService(now);
+        boolean ketQua = service.ghiNhanLuotXem("user-cookie", tinId);
+
+        assertTrue(ketQua);
+        List<LichSuXem> danhSach = lichSuXemRepository.findByTaiKhoanId(userId);
+        assertEquals(1, danhSach.size());
+        assertEquals(tinId, danhSach.getFirst().tinId());
+        assertEquals(userId, danhSach.getFirst().taiKhoanId());
+        assertEquals(now, danhSach.getFirst().thoiDiemXem());
+    }
+
+    @Test
+    @DisplayName("BR-01: Tin không công khai hoặc không tồn tại -> ném ListingNotFoundException (404)")
+    void testGhiNhanLuotXem_TinKhongCongKhai_Nem404() {
+        UUID tinId = UUID.randomUUID();
+        when(permissionService.kiemTraQuyenThaoTac(eq("user-cookie"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
+                .thenReturn(principalUser);
+        when(kiemTraTinPort.kiemTraTinHopLeCongKhai(tinId, now)).thenReturn(false);
+
+        TuongTacApplicationService service = createService(now);
 
         assertThrows(ListingNotFoundException.class, () ->
-                tuongTacService.ghiNhanTuongTac("valid-cookie", request)
+                service.ghiNhanLuotXem("user-cookie", tinId)
         );
 
-        verify(lichSuXemRepository, never()).save(any(LichSuXem.class));
+        assertTrue(lichSuXemRepository.findByTaiKhoanId(userId).isEmpty());
     }
 
     @Test
-    @DisplayName("Xử lý lỗi: Request null ném NullPointerException")
-    void testTuongTac_RequestNull_NemNullPointerException() {
-        assertThrows(NullPointerException.class, () ->
-                tuongTacService.ghiNhanTuongTac("valid-cookie", null)
-        );
+    @DisplayName("TS2-09: Cùng tài khoản xem cùng tin nhiều lần trong 1 ngày theo giờ VN -> chỉ ghi 1 dòng")
+    void testTS209_CungTaiKhoanXemCungTinNhieuLanTrongNgay_ChiGhiMotDong() {
+        UUID tinId = UUID.randomUUID();
+        when(permissionService.kiemTraQuyenThaoTac(eq("user-cookie"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
+                .thenReturn(principalUser);
+        when(kiemTraTinPort.kiemTraTinHopLeCongKhai(eq(tinId), any())).thenReturn(true);
+
+        // 3 thời điểm trong cùng ngày 2026-11-24 theo giờ Việt Nam (UTC+7):
+        // 09:00 VN = 02:00 UTC
+        Instant sang = Instant.parse("2026-11-24T02:00:00Z");
+        createService(sang).ghiNhanLuotXem("user-cookie", tinId);
+
+        // 15:00 VN = 08:00 UTC
+        Instant chieu = Instant.parse("2026-11-24T08:00:00Z");
+        createService(chieu).ghiNhanLuotXem("user-cookie", tinId);
+
+        // 22:00 VN = 15:00 UTC
+        Instant toi = Instant.parse("2026-11-24T15:00:00Z");
+        createService(toi).ghiNhanLuotXem("user-cookie", tinId);
+
+        List<LichSuXem> danhSach = lichSuXemRepository.findByTaiKhoanId(userId);
+        assertEquals(1, danhSach.size(), "Cùng tài khoản xem cùng tin nhiều lần trong ngày VN chỉ được ghi 1 dòng");
+        assertEquals(LocalDate.of(2026, 11, 24), danhSach.getFirst().ngayXem());
+    }
+
+    @Test
+    @DisplayName("TS2-09: Hai lượt xem qua nửa đêm theo giờ VN (23:59:50 vs 00:00:10) -> ghi nhận 2 dòng")
+    void testTS209_HaiLuotQuaNuaDemTheoGioVN_GhiHaiDong() {
+        UUID tinId = UUID.randomUUID();
+        when(permissionService.kiemTraQuyenThaoTac(eq("user-cookie"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
+                .thenReturn(principalUser);
+        when(kiemTraTinPort.kiemTraTinHopLeCongKhai(eq(tinId), any())).thenReturn(true);
+
+        // Lượt 1: 23:59:50 ngày 24/11/2026 giờ VN = 16:59:50 UTC ngày 24/11/2026
+        Instant truocNuaDem = Instant.parse("2026-11-24T16:59:50Z");
+        createService(truocNuaDem).ghiNhanLuotXem("user-cookie", tinId);
+
+        // Lượt 2: 00:00:10 ngày 25/11/2026 giờ VN = 17:00:10 UTC ngày 24/11/2026
+        Instant sauNuaDem = Instant.parse("2026-11-24T17:00:10Z");
+        createService(sauNuaDem).ghiNhanLuotXem("user-cookie", tinId);
+
+        List<LichSuXem> danhSach = lichSuXemRepository.findByTaiKhoanId(userId);
+        assertEquals(2, danhSach.size(), "Hai lượt xem qua nửa đêm theo giờ VN phải ghi nhận 2 dòng riêng biệt");
+        assertEquals(LocalDate.of(2026, 11, 24), danhSach.get(0).ngayXem());
+        assertEquals(LocalDate.of(2026, 11, 25), danhSach.get(1).ngayXem());
+    }
+
+    @Test
+    @DisplayName("TS2-09: Hai hoặc nhiều request đồng thời cùng tài khoản, cùng tin -> chỉ ghi 1 dòng")
+    void testTS209_NhieuRequestDongThoi_ChiGhiMotDong() throws Exception {
+        UUID tinId = UUID.randomUUID();
+        when(permissionService.kiemTraQuyenThaoTac(eq("user-cookie"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
+                .thenReturn(principalUser);
+        when(kiemTraTinPort.kiemTraTinHopLeCongKhai(eq(tinId), any())).thenReturn(true);
+
+        TuongTacApplicationService service = createService(now);
+
+        int soLuongThreads = 20;
+        ExecutorService executor = Executors.newFixedThreadPool(soLuongThreads);
+        CountDownLatch startLatch = new CountDownLatch(1);
+        CountDownLatch doneLatch = new CountDownLatch(soLuongThreads);
+        AtomicInteger thanhCongCount = new AtomicInteger(0);
+
+        for (int i = 0; i < soLuongThreads; i++) {
+            executor.submit(() -> {
+                try {
+                    startLatch.await();
+                    boolean ketQua = service.ghiNhanLuotXem("user-cookie", tinId);
+                    if (ketQua) {
+                        thanhCongCount.incrementAndGet();
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    doneLatch.countDown();
+                }
+            });
+        }
+
+        // Kích hoạt đồng loạt các thread
+        startLatch.countDown();
+        boolean finished = doneLatch.await(5, TimeUnit.SECONDS);
+        executor.shutdown();
+
+        assertTrue(finished, "Toàn bộ luồng đồng thời phải kết thúc trong 5 giây");
+        assertEquals(soLuongThreads, thanhCongCount.get(), "Mọi request đều thành công không ném lỗi");
+
+        List<LichSuXem> danhSach = lichSuXemRepository.findByTaiKhoanId(userId);
+        assertEquals(1, danhSach.size(), "Dù có 20 request đồng thời trong ngày, CSDL chỉ lưu đúng 1 dòng lịch sử");
     }
 }
