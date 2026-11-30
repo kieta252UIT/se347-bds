@@ -142,7 +142,7 @@ export function PropertyDetailPage() {
           ) &&
           isAuthenticated &&
           isUser &&
-          user.emailDaXacMinh
+          user?.emailDaXacMinh
         ) {
           searchService.recordListingView(id).catch((err) => {
             console.warn("Không thể ghi nhận lượt xem tin:", err);
