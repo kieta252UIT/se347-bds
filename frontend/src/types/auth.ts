@@ -56,15 +56,14 @@ export interface ResendVerificationPayload {
   email: string;
 }
 
-// Payload DTOs quên mật khẩu (hỗ trợ cả OTP 6 chữ số lẫn tokenHash từ liên kết recovery)
+// Payload DTOs quên mật khẩu (OTP email)
 export interface QuenMatKhauPayload {
   email: string;
 }
 
 export interface DatLaiMatKhauPayload {
-  email?: string;
-  otp?: string;
-  tokenHash?: string;
+  email: string;
+  otp: string;
   matKhauMoi: string;
 }
 
@@ -75,8 +74,7 @@ export interface GuiEmailKetQua {
 }
 
 export interface XacMinhKetQua {
-  trangThai?: string;
-  thanhCong?: boolean;
+  thanhCong: boolean;
   thongDiep: string;
   csrfToken?: string;
   canDangNhapLai?: boolean;
@@ -85,15 +83,10 @@ export interface XacMinhKetQua {
 export interface DatLaiKetQua {
   trangThai: string;
   thongDiep: string;
-  canDangNhapLai?: boolean;
+  canDangNhapLai: boolean;
 }
 
 export interface DangNhapKetQua {
   taiKhoan: UserProfile;
-  csrfToken?: string;
-}
-
-export interface DangXuatKetQua {
-  trangThai: string;
   csrfToken?: string;
 }
