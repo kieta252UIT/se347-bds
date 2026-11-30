@@ -25,15 +25,14 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'se214_runtime dang so huu doi tuong trong se214; REVOKE khong loai bo quyen chu so huu.';
     END IF;
-END
+END;
 $verify$;
 
 REVOKE ALL ON SCHEMA se214 FROM PUBLIC;
 REVOKE ALL ON SCHEMA se214 FROM se214_runtime;
 GRANT USAGE ON SCHEMA se214 TO se214_runtime;
 
--- Khoi tao lai quyen cua runtime theo danh sach cho phep; ca bang lich su Flyway
--- va bang moi chua duoc ra soat deu khong tu dong co quyen runtime.
+-- Khoi tao lai quyen runtime theo danh sach cho phep.
 REVOKE ALL ON ALL TABLES IN SCHEMA se214 FROM PUBLIC, se214_runtime;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA se214 FROM PUBLIC, se214_runtime;
 
@@ -49,9 +48,10 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
     se214.anh_tin,
     se214.anh_bang_chung
 TO se214_runtime;
+
 GRANT SELECT, INSERT, DELETE ON se214.yeu_thich_tin TO se214_runtime;
 
--- Cac bang V3 (bao cao vi pham, thong bao, yeu cau khoa tai khoan) va V4 (goi day tin, vi dien tu) cho phep doc/chen/cap nhat, khong xoa.
+-- Bao cao, thong bao, yeu cau khoa, goi day tin va vi.
 GRANT SELECT, INSERT, UPDATE ON
     se214.bao_cao_vi_pham,
     se214.thong_bao,
@@ -60,7 +60,7 @@ GRANT SELECT, INSERT, UPDATE ON
     se214.vi_dien_tu
 TO se214_runtime;
 
--- Cac bang lich su/nhat ky chi ghi them (append-only), khong cap UPDATE/DELETE.
+-- Cac bang lich su va nhat ky chi ghi them.
 GRANT SELECT, INSERT ON
     se214.su_kien_goi,
     se214.su_kien_vi_pham,
