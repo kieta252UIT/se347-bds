@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { searchService } from "@/services/searchService";
 import { favoriteService } from "@/services/favoriteService";
-import { recommendationService } from "@/services/recommendationService";
 import { mockProperties } from "@/data/mockProperties";
-import type { MyListingItem } from "@/types/listing";
 import type { TinCongKhaiDto } from "@/types/search";
 import {
   formatDienTichM2,
@@ -19,70 +17,6 @@ import "./property-detail-page.css";
 
 const DEFAULT_FALLBACK_IMAGE =
   "https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=1200&q=82";
-
-function buildTinFromMyListing(
-  myItem: MyListingItem,
-  ownerFallback?: { hoTen?: string | null; soDienThoai?: string | null }
-): TinCongKhaiDto {
-  const raw = myItem.rawPayload;
-  const loaiGiaoDich =
-    raw?.loaiGiaoDich === "cho_thue" || myItem.price?.includes("/")
-      ? "cho_thue"
-      : "ban";
-  const donViGia =
-    raw?.donViGia || (loaiGiaoDich === "cho_thue" ? "vnd_thang" : "vnd_tong");
-  const loaiBds = raw?.loaiBds || "can_ho";
-  const giaGoc = String(raw?.giaGoc ?? myItem.priceVnd ?? 0);
-  const dienTichM2 = String(raw?.dienTichM2 ?? myItem.area ?? 0);
-  const imageList =
-    raw?.anhIds && raw.anhIds.length > 0
-      ? raw.anhIds.map((imgId: string, idx: number) => ({
-          id: imgId,
-          thuTu: idx + 1,
-          duongDanDoc: `/api/images/${imgId}/content`,
-        }))
-      : [
-          {
-            id: "my-img-1",
-            thuTu: 1,
-            duongDanDoc: myItem.image || DEFAULT_FALLBACK_IMAGE,
-          },
-        ];
-
-  return {
-    id: String(myItem.id),
-    trangThai: "da_duyet",
-    ngayDang: new Date().toISOString(),
-    noiDung: {
-      id: myItem.phienBanHienTaiId || `ver-${myItem.id}`,
-      soPhienBan: 1,
-      tieuDe: raw?.tieuDe || myItem.title,
-      moTa:
-        raw?.moTa ||
-        `${myItem.title}. Địa chỉ: ${myItem.address || "Đang cập nhật"}.`,
-      loaiGiaoDich,
-      loaiBds,
-      giaGoc,
-      donViGia,
-      giaQuyDoiHienThi: null,
-      dienTichM2,
-      diaChi: raw?.diaChi || myItem.address || "Đang cập nhật",
-      khuVuc:
-        raw?.khuVuc ||
-        [myItem.ward, myItem.city].filter(Boolean).join(", ") ||
-        myItem.address ||
-        "Đang cập nhật",
-      viDo: String(raw?.viDo ?? "10.7769"),
-      kinhDo: String(raw?.kinhDo ?? "106.7009"),
-      taoLuc: new Date().toISOString(),
-      anh: imageList,
-    },
-    lienHe: {
-      hoTen: ownerFallback?.hoTen || "Chủ sở hữu tin đăng",
-      soDienThoai: ownerFallback?.soDienThoai || null,
-    },
-  };
-}
 
 function buildDemoTinCongKhai(numericId: number): TinCongKhaiDto | null {
   const found = mockProperties.find((item) => Number(item.id) === numericId);
@@ -171,8 +105,7 @@ function formatDateTimeVi(isoString: string): string {
 export function PropertyDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const location = useLocation();
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, isUser, user } = useAuth();
 
   const [listing, setListing] = useState<TinCongKhaiDto | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -191,13 +124,6 @@ export function PropertyDetailPage() {
       return;
     }
 
-    // Ghi nhận lượt xem từ trang chi tiết phục vụ gợi ý và điểm nền (FR-03 / UC-03, Q28, AC-03.2)
-    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
-      recommendationService.ghiNhanTuongTac(id, "xem").catch((err) => {
-        console.warn("Không thể ghi nhận tương tác xem tin:", err);
-      });
-    }
-
     let active = true;
     setIsLoading(true);
     setNotFound(false);
@@ -210,70 +136,25 @@ export function PropertyDetailPage() {
         if (!active) return;
         setListing(data);
         setIsLoading(false);
+        if (
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+            id
+          ) &&
+          isAuthenticated &&
+          isUser &&
+          user.emailDaXacMinh
+        ) {
+          searchService.recordListingView(id).catch((err) => {
+            console.warn("Không thể ghi nhận lượt xem tin:", err);
+          });
+        }
       })
       .catch((err: unknown) => {
         if (!active) return;
         const status = (err as { response?: { status?: number } })?.response
           ?.status;
 
-        // 1. Kiểm tra nếu người dùng bấm xem từ trang Quản lý tin đăng cá nhân (/quan-ly-tin)
-        const statePreview = (
-          location.state as { previewMyListing?: MyListingItem } | null
-        )?.previewMyListing;
-        const matchedMyListing =
-          statePreview && String(statePreview.id) === String(id)
-            ? statePreview
-            : undefined;
-
-        if (matchedMyListing) {
-          setListing(
-            buildTinFromMyListing(matchedMyListing, {
-              hoTen: user?.hoTen,
-              soDienThoai: user?.soDienThoai,
-            })
-          );
-          setIsLoading(false);
-          return;
-        }
-
-        // 2. Kiểm tra nếu có trong cache gợi ý (từ Trang chủ gợi ý)
-        const cachedRec = recommendationService.timTinTheoId(id);
-        if (cachedRec) {
-          const isRent = cachedRec.loaiGiaoDich === "cho_thue";
-          setListing({
-            id: String(cachedRec.tinId),
-            trangThai: "da_duyet",
-            ngayDang: cachedRec.ngayDang || new Date().toISOString(),
-            noiDung: {
-              id: `ver-${cachedRec.tinId}`,
-              soPhienBan: 1,
-              tieuDe: cachedRec.tieuDe,
-              moTa: cachedRec.moTa || `${cachedRec.tieuDe}. Vị trí tại ${cachedRec.diaChi || cachedRec.khuVuc}.`,
-              loaiGiaoDich: cachedRec.loaiGiaoDich === "cho_thue" ? "cho_thue" : "ban",
-              loaiBds: (cachedRec.loaiBds as "can_ho" | "nha_rieng" | "dat" | "phong_tro" | "khac") || "can_ho",
-              giaGoc: String(cachedRec.giaGoc ?? 0),
-              donViGia: cachedRec.donViGia || (isRent ? "vnd_thang" : "vnd_tong"),
-              giaQuyDoiHienThi: null,
-              dienTichM2: String(cachedRec.dienTichM2 ?? 0),
-              diaChi: cachedRec.diaChi || cachedRec.khuVuc || "Đang cập nhật",
-              khuVuc: cachedRec.khuVuc || cachedRec.diaChi || "Đang cập nhật",
-              viDo: String(cachedRec.viDo ?? "10.7769"),
-              kinhDo: String(cachedRec.kinhDo ?? "106.7009"),
-              taoLuc: cachedRec.ngayDang || new Date().toISOString(),
-              anh: cachedRec.anhDaiDienId
-                ? [{ id: cachedRec.anhDaiDienId, thuTu: 1, duongDanDoc: `/api/images/${cachedRec.anhDaiDienId}/content` }]
-                : [{ id: "rec-img-1", thuTu: 1, duongDanDoc: DEFAULT_FALLBACK_IMAGE }],
-            },
-            lienHe: {
-              hoTen: "Chủ sở hữu tin đăng",
-              soDienThoai: null,
-            },
-          });
-          setIsLoading(false);
-          return;
-        }
-
-        // 2. Nếu là ID số của dữ liệu mẫu minh họa khi xem demo
+        // Nếu là ID số của dữ liệu mẫu minh họa khi xem demo
         if (/^\d+$/.test(id)) {
           const demo = buildDemoTinCongKhai(Number(id));
           if (demo) {
@@ -296,7 +177,7 @@ export function PropertyDetailPage() {
     return () => {
       active = false;
     };
-  }, [id, location.state, user?.hoTen, user?.soDienThoai]);
+  }, [id, isAuthenticated, isUser, user?.emailDaXacMinh]);
 
   // Kiểm tra trạng thái đã lưu trong danh sách yêu thích (đọc đủ các trang ngoài 50 mục đầu - M14)
   useEffect(() => {
