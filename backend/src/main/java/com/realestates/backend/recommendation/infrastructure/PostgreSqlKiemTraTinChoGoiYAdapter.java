@@ -186,6 +186,18 @@ public class PostgreSqlKiemTraTinChoGoiYAdapter implements KiemTraTinChoGoiYPort
                 .toList();
     }
 
+    private static final String SQL_GIA_TONG_CHUAN = """
+            (CASE pb.don_vi_gia
+                WHEN 'vnd_tong' THEN pb.gia_goc
+                WHEN 'vnd_thang' THEN pb.gia_goc
+                WHEN 'vnd_m2' THEN pb.gia_goc * pb.dien_tich_m2
+                WHEN 'vnd_m2_thang' THEN pb.gia_goc * pb.dien_tich_m2
+                WHEN 'vnd_ngay' THEN pb.gia_goc * 30
+                WHEN 'vnd_nam' THEN pb.gia_goc / 12
+                WHEN 'vnd_m2_ngay' THEN pb.gia_goc * 30 * pb.dien_tich_m2
+                ELSE pb.gia_goc
+            END)""";
+
     private void buildFilterSql(StringBuilder sql, List<Object> params, TieuChiGoiY tieuChi) {
         if (tieuChi == null) {
             return;
@@ -204,6 +216,16 @@ public class PostgreSqlKiemTraTinChoGoiYAdapter implements KiemTraTinChoGoiYPort
         if (tieuChi.coLocKhuVuc()) {
             sql.append(" AND pb.khu_vuc = ?");
             params.add(tieuChi.khuVuc());
+        }
+
+        if (tieuChi.giaMinVnd() != null) {
+            sql.append(" AND ").append(SQL_GIA_TONG_CHUAN).append(" >= ?");
+            params.add(tieuChi.giaMinVnd());
+        }
+
+        if (tieuChi.giaMaxVnd() != null) {
+            sql.append(" AND ").append(SQL_GIA_TONG_CHUAN).append(" <= ?");
+            params.add(tieuChi.giaMaxVnd());
         }
     }
 }

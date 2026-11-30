@@ -16,7 +16,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,6 +43,7 @@ public class JobTinhDiemGoiYNenService {
     private final ThuatToanTinhDiemGoiY thuatToanTinhDiem;
     private final Clock clock;
     private final String instanceId;
+    private final AtomicReference<Instant> mocXuLyThanhCongCuoi = new AtomicReference<>();
 
     public record KetQuaChayJob(
             boolean thanhCong,
@@ -90,6 +93,20 @@ public class JobTinhDiemGoiYNenService {
         return instanceId;
     }
 
+    public Optional<Instant> getMocXuLyThanhCongCuoi() {
+        return Optional.ofNullable(mocXuLyThanhCongCuoi.get());
+    }
+
+    public void setMocXuLyThanhCongCuoi(Instant moc) {
+        mocXuLyThanhCongCuoi.set(moc);
+    }
+
+    public boolean coQuyenGiuLease(Instant now) {
+        return jobLeaseRepository.findByName(TEN_JOB)
+                .map(lease -> lease.thuocVe(instanceId) && lease.conHieuLuc(now))
+                .orElse(false);
+    }
+
     /**
      * Thực hiện một chu kỳ chạy tính điểm nền (được gọi từ Spring @Scheduled hoặc gọi thủ công / test).
      */
@@ -110,12 +127,17 @@ public class JobTinhDiemGoiYNenService {
         }
 
         try {
-            // 2. Quét danh sách người dùng có tương tác trong cửa sổ thời gian (mặc định 5 phút theo Q28)
-            Instant tuThoiDiem = now.minus(cuaSoCapNhatTuongTac != null ? cuaSoCapNhatTuongTac : Duration.ofMinutes(5));
+            // 2. Quét danh sách người dùng có tương tác trong cửa sổ thời gian
+            // Sử dụng mốc xử lý thành công cuối nếu có để không bỏ sót tương tác trong lúc job chạy
+            Instant mocCuoi = mocXuLyThanhCongCuoi.get();
+            Instant tuThoiDiem = (mocCuoi != null)
+                    ? mocCuoi
+                    : now.minus(cuaSoCapNhatTuongTac != null ? cuaSoCapNhatTuongTac : Duration.ofMinutes(5));
             List<UUID> danhSachUserId = lichSuXemRepository.findTaiKhoanCoTuongTacTrongKhoang(tuThoiDiem, now);
 
             if (danhSachUserId.isEmpty()) {
                 jobLeaseRepository.releaseLease(TEN_JOB, instanceId, now);
+                mocXuLyThanhCongCuoi.set(now);
                 return new KetQuaChayJob(true, 0, 0, "Không có tương tác mới nào trong cửa sổ 5 phút");
             }
 
@@ -125,6 +147,7 @@ public class JobTinhDiemGoiYNenService {
                     .collect(Collectors.toMap(ThongTinTinGoiY::tinId, t -> t, (t1, t2) -> t1));
 
             int tongDiemDaLuu = 0;
+            int soUserDaTinh = 0;
 
             // 4. Tính toán điểm cho từng user
             for (UUID userId : danhSachUserId) {
@@ -142,12 +165,21 @@ public class JobTinhDiemGoiYNenService {
                     danhSachDiemMoi.add(new DiemGoiY(userId, tin.tinId(), diem, now));
                 }
 
+                // Kiểm tra quyền giữ lease ngay tại bước ghi
+                Instant thoiDiemGhi = clock.instant();
+                if (!coQuyenGiuLease(thoiDiemGhi)) {
+                    log.warn("Tiến trình {} mất quyền giữ lease tại bước ghi cho user {}, hủy ghi đè điểm", instanceId, userId);
+                    return new KetQuaChayJob(false, soUserDaTinh, tongDiemDaLuu, "Mất quyền giữ lease trong quá trình ghi điểm");
+                }
+
                 diemGoiYRepository.saveAll(danhSachDiemMoi);
                 tongDiemDaLuu += danhSachDiemMoi.size();
+                soUserDaTinh++;
             }
 
-            // 5. Giải phóng lease
+            // 5. Giải phóng lease và lưu mốc xử lý thành công
             jobLeaseRepository.releaseLease(TEN_JOB, instanceId, now);
+            mocXuLyThanhCongCuoi.set(now);
 
             return new KetQuaChayJob(
                     true,
