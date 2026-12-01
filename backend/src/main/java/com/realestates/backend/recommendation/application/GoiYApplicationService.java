@@ -156,7 +156,7 @@ public class GoiYApplicationService {
 
         // Nếu là người dùng có danh tính: kiểm tra điểm nền
         if (taiKhoanId != null) {
-            Map<UUID, BigDecimal> mapDiemNen;
+            Map<UUID, BigDecimal> mapDiemNenTam;
             try {
                 if (jobLeaseRepository != null) {
                     String jobName = JobTinhDiemGoiYNenService.TEN_JOB;
@@ -170,11 +170,12 @@ public class GoiYApplicationService {
                         return xepHangTuNhienGanTruoc(danhSachTin, toaDoApDung, now, limit);
                     }
                 }
-                mapDiemNen = diemGoiYRepository.findByTaiKhoanId(taiKhoanId).stream()
+                mapDiemNenTam = diemGoiYRepository.findByTaiKhoanId(taiKhoanId).stream()
                         .collect(Collectors.toMap(DiemGoiY::tinId, DiemGoiY::diem, (d1, d2) -> d1));
             } catch (RuntimeException khoDiemTamLoi) {
-                mapDiemNen = Map.of();
+                mapDiemNenTam = Map.of();
             }
+            Map<UUID, BigDecimal> mapDiemNen = mapDiemNenTam;
 
             if (!mapDiemNen.isEmpty()) {
                 // Có điểm nền: xếp hạng theo điểm nền giảm dần, khóa phụ là khoảng cách và độ mới
