@@ -542,16 +542,18 @@ export function HomePage() {
                     style={{ backgroundImage: `url("${imageUrl}")` }}
                   >
                     <span className="home-sponsored-tag">Được tài trợ</span>
-                    <button
-                      type="button"
-                      className={liked.includes(item.tinId) ? "liked" : ""}
-                      onClick={() => toggleLiked(item.tinId)}
-                      disabled={togglingFavoriteIds.includes(item.tinId)}
-                      aria-pressed={liked.includes(item.tinId)}
-                      aria-label="Yêu thích"
-                    >
-                      <Icon name="heart" />
-                    </button>
+                    {(!isAuthenticated || isUser) && (
+                      <button
+                        type="button"
+                        className={liked.includes(item.tinId) ? "liked" : ""}
+                        onClick={() => toggleLiked(item.tinId)}
+                        disabled={togglingFavoriteIds.includes(item.tinId)}
+                        aria-pressed={liked.includes(item.tinId)}
+                        aria-label="Yêu thích"
+                      >
+                        <Icon name="heart" />
+                      </button>
+                    )}
                   </div>
                   <div className="home-property-body">
                     <strong className="home-price">{priceFormatted}</strong>
@@ -646,16 +648,18 @@ export function HomePage() {
                       style={{ backgroundImage: `url("${imageUrl}")` }}
                     >
                       <span>{typeLabel}</span>
-                      <button
-                        type="button"
-                        className={liked.includes(item.tinId) ? "liked" : ""}
-                        onClick={() => toggleLiked(item.tinId)}
-                        disabled={togglingFavoriteIds.includes(item.tinId)}
-                        aria-pressed={liked.includes(item.tinId)}
-                        aria-label="Yêu thích"
-                      >
-                        <Icon name="heart" />
-                      </button>
+                      {(!isAuthenticated || isUser) && (
+                        <button
+                          type="button"
+                          className={liked.includes(item.tinId) ? "liked" : ""}
+                          onClick={() => toggleLiked(item.tinId)}
+                          disabled={togglingFavoriteIds.includes(item.tinId)}
+                          aria-pressed={liked.includes(item.tinId)}
+                          aria-label="Yêu thích"
+                        >
+                          <Icon name="heart" />
+                        </button>
+                      )}
                     </div>
                     <div className="home-property-body">
                       <strong className="home-price">{priceFormatted}</strong>

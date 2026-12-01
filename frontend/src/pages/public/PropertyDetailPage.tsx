@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { searchService } from "@/services/searchService";
 import { favoriteService } from "@/services/favoriteService";
 import { mockProperties } from "@/data/mockProperties";
+import type { MyListingItem } from "@/types/listing";
 import type { TinCongKhaiDto } from "@/types/search";
 import {
   formatDienTichM2,
@@ -17,6 +18,70 @@ import "./property-detail-page.css";
 
 const DEFAULT_FALLBACK_IMAGE =
   "https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=1200&q=82";
+
+function buildTinFromMyListing(
+  myItem: MyListingItem,
+  ownerFallback?: { hoTen?: string | null; soDienThoai?: string | null }
+): TinCongKhaiDto {
+  const raw = myItem.rawPayload;
+  const loaiGiaoDich =
+    raw?.loaiGiaoDich === "cho_thue" || myItem.price?.includes("/")
+      ? "cho_thue"
+      : "ban";
+  const donViGia =
+    raw?.donViGia || (loaiGiaoDich === "cho_thue" ? "vnd_thang" : "vnd_tong");
+  const loaiBds = raw?.loaiBds || "can_ho";
+  const giaGoc = String(raw?.giaGoc ?? myItem.priceVnd ?? 0);
+  const dienTichM2 = String(raw?.dienTichM2 ?? myItem.area ?? 0);
+  const imageList =
+    raw?.anhIds && raw.anhIds.length > 0
+      ? raw.anhIds.map((imgId: string, idx: number) => ({
+          id: imgId,
+          thuTu: idx + 1,
+          duongDanDoc: `/api/images/${imgId}/content`,
+        }))
+      : [
+          {
+            id: "my-img-1",
+            thuTu: 1,
+            duongDanDoc: myItem.image || DEFAULT_FALLBACK_IMAGE,
+          },
+        ];
+
+  return {
+    id: String(myItem.id),
+    trangThai: "da_duyet",
+    ngayDang: new Date().toISOString(),
+    noiDung: {
+      id: myItem.phienBanHienTaiId || `ver-${myItem.id}`,
+      soPhienBan: 1,
+      tieuDe: raw?.tieuDe || myItem.title,
+      moTa:
+        raw?.moTa ||
+        `${myItem.title}. Địa chỉ: ${myItem.address || "Đang cập nhật"}.`,
+      loaiGiaoDich,
+      loaiBds,
+      giaGoc,
+      donViGia,
+      giaQuyDoiHienThi: null,
+      dienTichM2,
+      diaChi: raw?.diaChi || myItem.address || "Đang cập nhật",
+      khuVuc:
+        raw?.khuVuc ||
+        [myItem.ward, myItem.city].filter(Boolean).join(", ") ||
+        myItem.address ||
+        "Đang cập nhật",
+      viDo: String(raw?.viDo ?? "10.7769"),
+      kinhDo: String(raw?.kinhDo ?? "106.7009"),
+      taoLuc: new Date().toISOString(),
+      anh: imageList,
+    },
+    lienHe: {
+      hoTen: ownerFallback?.hoTen || "Chủ sở hữu tin đăng",
+      soDienThoai: ownerFallback?.soDienThoai || null,
+    },
+  };
+}
 
 function buildDemoTinCongKhai(numericId: number): TinCongKhaiDto | null {
   const found = mockProperties.find((item) => Number(item.id) === numericId);
@@ -104,6 +169,7 @@ function formatDateTimeVi(isoString: string): string {
 
 export function PropertyDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const location = useLocation();
   const navigate = useNavigate();
   const { isAuthenticated, isUser, user } = useAuth();
 
@@ -154,6 +220,26 @@ export function PropertyDetailPage() {
         const status = (err as { response?: { status?: number } })?.response
           ?.status;
 
+        // Giữ preview được truyền từ trang quản lý tin của chính người dùng.
+        const statePreview = (
+          location.state as { previewMyListing?: MyListingItem } | null
+        )?.previewMyListing;
+        const matchedMyListing =
+          statePreview && String(statePreview.id) === String(id)
+            ? statePreview
+            : undefined;
+
+        if (matchedMyListing) {
+          setListing(
+            buildTinFromMyListing(matchedMyListing, {
+              hoTen: user?.hoTen,
+              soDienThoai: user?.soDienThoai,
+            })
+          );
+          setIsLoading(false);
+          return;
+        }
+
         // Nếu là ID số của dữ liệu mẫu minh họa khi xem demo
         if (/^\d+$/.test(id)) {
           const demo = buildDemoTinCongKhai(Number(id));
@@ -177,7 +263,7 @@ export function PropertyDetailPage() {
     return () => {
       active = false;
     };
-  }, [id, isAuthenticated, isUser, user?.emailDaXacMinh]);
+  }, [id, isAuthenticated, isUser, location.state, user?.emailDaXacMinh, user?.hoTen, user?.soDienThoai]);
 
   // Kiểm tra trạng thái đã lưu trong danh sách yêu thích (đọc đủ các trang ngoài 50 mục đầu - M14)
   useEffect(() => {
