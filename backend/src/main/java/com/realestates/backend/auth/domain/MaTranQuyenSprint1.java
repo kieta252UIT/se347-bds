@@ -71,6 +71,8 @@ public final class MaTranQuyenSprint1 {
                  CHINH_SUA_TIN_CUA_MINH,
                  XOA_MEM_TIN_CUA_MINH,
                  GUI_BAO_CAO_VI_PHAM,
+                 TAI_ANH_BANG_CHUNG_BAO_CAO,
+                 XEM_THONG_BAO_CUA_TOI,
                  GHI_NHAN_LUOT_XEM_TIN,
                  KICH_HOAT_GOI_DAY_TIN -> vaiTro == VaiTroTaiKhoan.NGUOI_DUNG;
             case XEM_HANG_CHO_VA_DUYET_TIN,

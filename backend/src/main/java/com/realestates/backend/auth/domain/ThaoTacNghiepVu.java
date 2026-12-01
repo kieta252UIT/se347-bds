@@ -20,6 +20,8 @@ public enum ThaoTacNghiepVu {
     CHINH_SUA_TIN_CUA_MINH(false, true),
     XOA_MEM_TIN_CUA_MINH(false, true),
     GUI_BAO_CAO_VI_PHAM(false, false),
+    TAI_ANH_BANG_CHUNG_BAO_CAO(false, false),
+    XEM_THONG_BAO_CUA_TOI(false, false),
     GHI_NHAN_LUOT_XEM_TIN(false, false),
     KICH_HOAT_GOI_DAY_TIN(false, true),
 
