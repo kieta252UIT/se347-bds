@@ -1,4 +1,3 @@
-```tsx
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
@@ -899,4 +898,3 @@ export function PropertyDetailPage() {
     </div>
   );
 }
-```
