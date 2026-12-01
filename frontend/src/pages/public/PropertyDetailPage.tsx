@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
+import { ReportListingModal } from "@/components/property/ReportListingModal";
 import { searchService } from "@/services/searchService";
 import { favoriteService } from "@/services/favoriteService";
 import { mockProperties } from "@/data/mockProperties";
@@ -173,6 +174,14 @@ export function PropertyDetailPage() {
   const navigate = useNavigate();
   const { isAuthenticated, isUser, user } = useAuth();
 
+  const statePreview = (
+    location.state as { previewMyListing?: MyListingItem } | null
+  )?.previewMyListing;
+  const matchedMyListing =
+    statePreview && String(statePreview.id) === String(id)
+      ? statePreview
+      : undefined;
+
   const [listing, setListing] = useState<TinCongKhaiDto | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [notFound, setNotFound] = useState<boolean>(false);
@@ -221,14 +230,6 @@ export function PropertyDetailPage() {
           ?.status;
 
         // Giữ preview được truyền từ trang quản lý tin của chính người dùng.
-        const statePreview = (
-          location.state as { previewMyListing?: MyListingItem } | null
-        )?.previewMyListing;
-        const matchedMyListing =
-          statePreview && String(statePreview.id) === String(id)
-            ? statePreview
-            : undefined;
-
         if (matchedMyListing) {
           setListing(
             buildTinFromMyListing(matchedMyListing, {
@@ -263,7 +264,15 @@ export function PropertyDetailPage() {
     return () => {
       active = false;
     };
-  }, [id, isAuthenticated, isUser, location.state, user?.emailDaXacMinh, user?.hoTen, user?.soDienThoai]);
+  }, [
+    id,
+    isAuthenticated,
+    isUser,
+    matchedMyListing,
+    user?.emailDaXacMinh,
+    user?.hoTen,
+    user?.soDienThoai,
+  ]);
 
   // Kiểm tra trạng thái đã lưu trong danh sách yêu thích (đọc đủ các trang ngoài 50 mục đầu - M14)
   useEffect(() => {
@@ -771,6 +780,20 @@ export function PropertyDetailPage() {
                   ? "Đã lưu vào tin yêu thích (Bỏ lưu)"
                   : "Lưu vào danh sách yêu thích"}
               </button>
+              {(!isAuthenticated || isUser) && !matchedMyListing && !/^\d+$/.test(String(listing.id)) && (
+                <ReportListingModal
+                  key={`${listing.id}:${user?.id ?? "guest"}`}
+                  listingId={String(listing.id)}
+                  listingTitle={noiDung.tieuDe}
+                  onOpen={() => {
+                    if (isAuthenticated) return true;
+                    navigate("/dang-nhap", {
+                      state: { from: { pathname: `/tin-dang/${listing.id}` } },
+                    });
+                    return false;
+                  }}
+                />
+              )}
             </div>
 
             <div className="pdp-safety-note">
