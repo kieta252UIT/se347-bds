@@ -9,6 +9,8 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,8 +28,10 @@ class FlywayMigrationTests {
     @BeforeEach
     void migrateEmptyDatabase() throws Exception {
         db = TestDatabaseSettings.fromEnvironment();
+        ensureRuntimeRole();
         db.resetSchema();
         db.flyway().migrate();
+        applyRuntimeGrants();
         schemaPrepared = true;
     }
 
@@ -71,6 +75,34 @@ class FlywayMigrationTests {
                 ) AS runtime_grants(ok) WHERE ok
                 """)).isEqualTo(4);
         assertThat(db.flyway().validateWithResult().validationSuccessful).isTrue();
+    }
+
+    @Test
+    void runtimeRoleCanWriteViewAcquireLeaseAndUpdateRecommendationScore() throws Exception {
+        UUID owner = createAccount();
+        Listing listing = createListing(owner);
+        String jobName = "runtime-smoke-" + UUID.randomUUID();
+        String leaseToken = UUID.randomUUID().toString();
+        UUID viewId = UUID.randomUUID();
+
+        try (var connection = db.connect(); var statement = connection.createStatement()) {
+            statement.execute("SET ROLE se214_runtime");
+            statement.execute("INSERT INTO se214.lich_su_xem(id,tai_khoan_id,tin_id) VALUES ('"
+                    + viewId + "','" + owner + "','" + listing.id() + "')");
+            statement.execute("INSERT INTO se214.job_lease(job_name,instance_id,lease_until,lease_token) VALUES ('"
+                    + jobName + "','runtime-smoke','infinity','" + leaseToken + "')");
+            statement.execute("UPDATE se214.job_lease SET last_processed_at=CURRENT_TIMESTAMP "
+                    + "WHERE job_name='" + jobName + "' AND lease_token='" + leaseToken + "'");
+            statement.execute("INSERT INTO se214.diem_goi_y(tai_khoan_id,tin_id,diem) VALUES ('"
+                    + owner + "','" + listing.id() + "',75)");
+            statement.execute("RESET ROLE");
+        }
+
+        assertThat(count("SELECT count(*) FROM se214.lich_su_xem WHERE id='" + viewId + "'" )).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.job_lease WHERE job_name='" + jobName
+                + "' AND last_processed_at IS NOT NULL")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.diem_goi_y WHERE tai_khoan_id='" + owner
+                + "' AND tin_id='" + listing.id() + "' AND diem=75")).isEqualTo(1);
     }
 
     @Test
@@ -211,6 +243,35 @@ class FlywayMigrationTests {
         copyMigrationIfExists("V4__vi_dien_tu_so_giao_dich_va_lan_mua_goi.sql");
         copyMigrationIfExists("V5__them_fencing_token_cho_job_lease.sql");
         return "filesystem:" + temporaryMigrations.toAbsolutePath().toString().replace('\\', '/');
+    }
+
+    private void ensureRuntimeRole() throws SQLException {
+        boolean exists;
+        try (var connection = db.connect(); var statement = connection.createStatement();
+             var result = statement.executeQuery("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='se214_runtime')")) {
+            result.next();
+            exists = result.getBoolean(1);
+        }
+        if (!exists) {
+            try (var connection = db.connect(); var statement = connection.createStatement()) {
+                statement.execute("CREATE ROLE se214_runtime NOLOGIN");
+            }
+        }
+    }
+
+    private void applyRuntimeGrants() throws Exception {
+        Path script = Path.of("scripts/database/cap-quyen-runtime.sql");
+        String sql = Files.readString(script);
+        Matcher grants = Pattern.compile("(?is)\\bGRANT\\b.*?\\bTO\\s+se214_runtime\\s*;").matcher(sql);
+        try (var connection = db.connect(); var statement = connection.createStatement()) {
+            statement.execute("GRANT USAGE ON SCHEMA se214 TO se214_runtime");
+            int count = 0;
+            while (grants.find()) {
+                statement.execute(grants.group());
+                count++;
+            }
+            assertThat(count).isGreaterThan(0);
+        }
     }
 
     private void copyMigration(String fileName) throws Exception {
