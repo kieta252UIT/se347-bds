@@ -60,6 +60,8 @@ class FlywayMigrationTests {
                 .isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='3' AND success"))
                 .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='5' AND success"))
+                .isEqualTo(1);
         assertThat(count("""
                 SELECT count(*) FROM (VALUES
                     (has_table_privilege('se214_runtime','se214.lich_su_xem','INSERT')),
@@ -205,9 +207,9 @@ class FlywayMigrationTests {
     private String copyBaseline() throws Exception {
         copyMigration("V1__khoi_tao_schema_sprint_1.sql");
         copyMigration("V2__thiet_ke_goi_y_va_job_lease.sql");
-        copyMigrationIfExists("V3__them_fencing_token_cho_job_lease.sql");
         copyMigrationIfExists("V3__bao_cao_vi_pham_yeu_cau_khoa_va_quan_tri.sql");
-        copyMigrationIfExists("V4__thiet_ke_vi_va_so_giao_dich.sql");
+        copyMigrationIfExists("V4__vi_dien_tu_so_giao_dich_va_lan_mua_goi.sql");
+        copyMigrationIfExists("V5__them_fencing_token_cho_job_lease.sql");
         return "filesystem:" + temporaryMigrations.toAbsolutePath().toString().replace('\\', '/');
     }
 
