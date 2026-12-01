@@ -8,6 +8,7 @@ import com.realestates.backend.recommendation.domain.TieuChiGoiY;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -16,51 +17,58 @@ import org.springframework.jdbc.core.RowMapper;
 
 class PostgreSqlKiemTraTinChoGoiYAdapterTest {
 
-    @Test
-    @DisplayName("SQL Adapter: Lọc giá trong SQL trước khi ORDER BY và LIMIT 200")
-    void testBuildFilterSql_LocGiaTruocKhiLimit200() {
-        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
-        when(jdbcTemplate.query(anyString(), any(RowMapper.class), any(Object[].class)))
-                .thenReturn(List.of());
+    private JdbcTemplate jdbcTemplate;
+    private PostgreSqlKiemTraTinChoGoiYAdapter adapter;
 
-        PostgreSqlKiemTraTinChoGoiYAdapter adapter = new PostgreSqlKiemTraTinChoGoiYAdapter(jdbcTemplate);
+    @BeforeEach
+    void setUp() {
+        jdbcTemplate = mock(JdbcTemplate.class);
+        adapter = new PostgreSqlKiemTraTinChoGoiYAdapter(jdbcTemplate);
+    }
+
+    @Test
+    @DisplayName("Lọc giá và loại tài trợ trong SQL trước khi xếp hạng toàn bộ tập đủ điều kiện")
+    void testLocGiaTruocKhiLimit200TrongSql() {
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Object[]> paramsCaptor = ArgumentCaptor.forClass(Object[].class);
+
+        when(jdbcTemplate.query(sqlCaptor.capture(), any(RowMapper.class), paramsCaptor.capture()))
+                .thenReturn(List.of());
 
         TieuChiGoiY tieuChi = new TieuChiGoiY(
                 "can_ho",
                 "ban",
                 new BigDecimal("1000000000"),
                 new BigDecimal("2000000000"),
-                "Quan 1"
+                "quan_1"
         );
 
-        adapter.layDanhSachTinCongKhaiHopLe(tieuChi, Instant.now());
+        Instant now = Instant.parse("2026-11-24T10:00:00Z");
+        adapter.layDanhSachTinCongKhaiHopLe(tieuChi, now);
 
-        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        ArgumentCaptor<Object[]> paramsCaptor = ArgumentCaptor.forClass(Object[].class);
-
-        verify(jdbcTemplate).query(sqlCaptor.capture(), any(RowMapper.class), paramsCaptor.capture());
-
-        String sql = sqlCaptor.getValue();
+        String generatedSql = sqlCaptor.getValue();
         Object[] params = paramsCaptor.getValue();
 
-        // Kiểm tra điều kiện lọc giá xuất hiện trước LIMIT 200
-        int idxGiaFilter = sql.indexOf("pb.don_vi_gia");
-        int idxLimit = sql.indexOf("LIMIT 200");
+        // 1. Phải có mệnh đề CASE tính giá chuẩn
+        assertTrue(generatedSql.contains("CASE pb.don_vi_gia"), "SQL phải chứa mệnh đề CASE quy đổi giá");
+        assertTrue(generatedSql.contains(">= ?"), "SQL phải lọc cận dưới giá");
+        assertTrue(generatedSql.contains("<= ?"), "SQL phải lọc cận trên giá");
 
-        assertTrue(idxGiaFilter > 0, "Câu SQL phải chứa mệnh đề tính giá quy đổi chuẩn hóa");
-        assertTrue(idxLimit > 0, "Câu SQL phải chứa LIMIT 200");
-        assertTrue(idxGiaFilter < idxLimit, "Mệnh đề lọc giá phải nằm trước LIMIT 200 trong câu SQL");
+        // 2. Lọc giá phải nằm TRƯỚC ORDER BY và LIMIT 200
+        int idxCaseGia = generatedSql.indexOf("CASE pb.don_vi_gia");
+        int idxOrderBy = generatedSql.indexOf("ORDER BY t.ngay_dang DESC");
+        assertTrue(idxCaseGia < idxOrderBy, "Mệnh đề lọc giá phải nằm trước sắp xếp");
+        assertTrue(generatedSql.contains("AND NOT EXISTS"), "Tin tài trợ cần bị loại trước xếp hạng tự nhiên");
+        assertFalse(generatedSql.contains("LIMIT 200"), "Không cắt danh sách trước khi xếp hạng");
 
-        // Kiểm tra params chứa giaMin và giaMax
-        boolean hasGiaMin = false;
-        boolean hasGiaMax = false;
-        for (Object param : params) {
-            if (param instanceof BigDecimal bd) {
-                if (bd.compareTo(new BigDecimal("1000000000")) == 0) hasGiaMin = true;
-                if (bd.compareTo(new BigDecimal("2000000000")) == 0) hasGiaMax = true;
-            }
+        // 3. Tham số giá phải được truyền vào params
+        boolean coGiaMin = false;
+        boolean coGiaMax = false;
+        for (Object p : params) {
+            if (new BigDecimal("1000000000").equals(p)) coGiaMin = true;
+            if (new BigDecimal("2000000000").equals(p)) coGiaMax = true;
         }
-        assertTrue(hasGiaMin, "Params phải chứa giá trị giaMin");
-        assertTrue(hasGiaMax, "Params phải chứa giá trị giaMax");
+        assertTrue(coGiaMin, "Tham số giaMin phải có trong danh sách params");
+        assertTrue(coGiaMax, "Tham số giaMax phải có trong danh sách params");
     }
 }

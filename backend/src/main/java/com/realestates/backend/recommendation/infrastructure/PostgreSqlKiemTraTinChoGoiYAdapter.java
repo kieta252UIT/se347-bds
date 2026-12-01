@@ -116,6 +116,10 @@ public class PostgreSqlKiemTraTinChoGoiYAdapter implements KiemTraTinChoGoiYPort
                 JOIN se214.phien_ban_tin pb ON pb.id = t.phien_ban_da_duyet_id
                 JOIN se214.tai_khoan tk ON tk.id = t.chu_id
                 WHERE t.trang_thai = 'da_duyet' AND tk.trang_thai = 'hoat_dong'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM se214.goi_day_tin g
+                      WHERE g.tin_id = t.id AND g.trang_thai = 'dang_hoat_dong' AND g.het_han_luc > ?
+                  )
                 """);
 
         List<Object> params = new ArrayList<>();
@@ -123,7 +127,8 @@ public class PostgreSqlKiemTraTinChoGoiYAdapter implements KiemTraTinChoGoiYPort
 
         buildFilterSql(sql, params, tieuChi);
 
-        sql.append(" ORDER BY t.ngay_dang DESC LIMIT 200");
+        sql.append(" ORDER BY t.ngay_dang DESC");
+        params.add(1, Timestamp.from(now));
         List<ThongTinTinGoiY> ketQua = jdbcTemplate.query(sql.toString(), ROW_MAPPER, params.toArray());
         return locTheoGia(ketQua, tieuChi);
     }
@@ -152,9 +157,9 @@ public class PostgreSqlKiemTraTinChoGoiYAdapter implements KiemTraTinChoGoiYPort
                 FROM se214.tin_bat_dong_san t
                 JOIN se214.phien_ban_tin pb ON pb.id = t.phien_ban_da_duyet_id
                 JOIN se214.tai_khoan tk ON tk.id = t.chu_id
-                JOIN se214.goi_day_tin g ON g.tin_id = t.id
                 WHERE t.trang_thai = 'da_duyet' AND tk.trang_thai = 'hoat_dong'
-                  AND g.trang_thai = 'dang_hoat_dong' AND g.het_han_luc > ?
+                  AND EXISTS (SELECT 1 FROM se214.goi_day_tin g WHERE g.tin_id = t.id
+                      AND g.trang_thai = 'dang_hoat_dong' AND g.het_han_luc > ?)
                 """);
 
         List<Object> params = new ArrayList<>();
@@ -162,9 +167,8 @@ public class PostgreSqlKiemTraTinChoGoiYAdapter implements KiemTraTinChoGoiYPort
 
         buildFilterSql(sql, params, tieuChi);
 
-        sql.append(" LIMIT 50");
         List<ThongTinTinGoiY> ketQua = jdbcTemplate.query(sql.toString(), ROW_MAPPER, params.toArray());
-        return locTheoGia(ketQua, tieuChi);
+        return locTheoGia(ketQua, tieuChi).stream().distinct().toList();
     }
 
     private List<ThongTinTinGoiY> locTheoGia(List<ThongTinTinGoiY> danhSach, TieuChiGoiY tieuChi) {
@@ -186,18 +190,6 @@ public class PostgreSqlKiemTraTinChoGoiYAdapter implements KiemTraTinChoGoiYPort
                 .toList();
     }
 
-    private static final String SQL_GIA_TONG_CHUAN = """
-            (CASE pb.don_vi_gia
-                WHEN 'vnd_tong' THEN pb.gia_goc
-                WHEN 'vnd_thang' THEN pb.gia_goc
-                WHEN 'vnd_m2' THEN pb.gia_goc * pb.dien_tich_m2
-                WHEN 'vnd_m2_thang' THEN pb.gia_goc * pb.dien_tich_m2
-                WHEN 'vnd_ngay' THEN pb.gia_goc * 30
-                WHEN 'vnd_nam' THEN pb.gia_goc / 12
-                WHEN 'vnd_m2_ngay' THEN pb.gia_goc * 30 * pb.dien_tich_m2
-                ELSE pb.gia_goc
-            END)""";
-
     private void buildFilterSql(StringBuilder sql, List<Object> params, TieuChiGoiY tieuChi) {
         if (tieuChi == null) {
             return;
@@ -218,13 +210,36 @@ public class PostgreSqlKiemTraTinChoGoiYAdapter implements KiemTraTinChoGoiYPort
             params.add(tieuChi.khuVuc());
         }
 
-        if (tieuChi.giaMinVnd() != null) {
-            sql.append(" AND ").append(SQL_GIA_TONG_CHUAN).append(" >= ?");
+        // Lọc giá ngay trong SQL trước khi sắp xếp toàn bộ tập tin đủ điều kiện.
+        if (tieuChi.giaMinVnd() != null && tieuChi.giaMinVnd().compareTo(BigDecimal.ZERO) > 0) {
+            sql.append("""
+                     AND (CASE pb.don_vi_gia
+                            WHEN 'vnd_tong' THEN pb.gia_goc
+                            WHEN 'vnd_m2' THEN pb.gia_goc * pb.dien_tich_m2
+                            WHEN 'vnd_thang' THEN pb.gia_goc
+                            WHEN 'vnd_ngay' THEN pb.gia_goc * 30
+                            WHEN 'vnd_nam' THEN pb.gia_goc / 12.0
+                            WHEN 'vnd_m2_ngay' THEN (pb.gia_goc * 30) * pb.dien_tich_m2
+                            WHEN 'vnd_m2_thang' THEN pb.gia_goc * pb.dien_tich_m2
+                            ELSE pb.gia_goc
+                         END) >= ?
+            """);
             params.add(tieuChi.giaMinVnd());
         }
 
-        if (tieuChi.giaMaxVnd() != null) {
-            sql.append(" AND ").append(SQL_GIA_TONG_CHUAN).append(" <= ?");
+        if (tieuChi.giaMaxVnd() != null && tieuChi.giaMaxVnd().compareTo(BigDecimal.ZERO) > 0) {
+            sql.append("""
+                     AND (CASE pb.don_vi_gia
+                            WHEN 'vnd_tong' THEN pb.gia_goc
+                            WHEN 'vnd_m2' THEN pb.gia_goc * pb.dien_tich_m2
+                            WHEN 'vnd_thang' THEN pb.gia_goc
+                            WHEN 'vnd_ngay' THEN pb.gia_goc * 30
+                            WHEN 'vnd_nam' THEN pb.gia_goc / 12.0
+                            WHEN 'vnd_m2_ngay' THEN (pb.gia_goc * 30) * pb.dien_tich_m2
+                            WHEN 'vnd_m2_thang' THEN pb.gia_goc * pb.dien_tich_m2
+                            ELSE pb.gia_goc
+                         END) <= ?
+            """);
             params.add(tieuChi.giaMaxVnd());
         }
     }

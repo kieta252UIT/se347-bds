@@ -14,7 +14,6 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -125,70 +124,65 @@ class JobTinhDiemGoiYNenServiceTest {
     }
 
     @Test
-    @DisplayName("Kiểm quyền giữ lease ngay tại bước ghi - Khi lease hết hạn và tiến trình khác tiếp quản, tiến trình cũ bị chặn ghi đè điểm")
-    void testKiemTraQuyenGiuLeaseKhiGhi_HaiTienTrinh() {
-        MutableClock clock = new MutableClock(now, ZoneOffset.UTC);
-
-        UUID user1Id = UUID.randomUUID();
-        UUID tin1Id = UUID.randomUUID();
+    @DisplayName("Review Point 1: Hai tiến trình - Tiến trình cũ mất lease tại bước ghi không được ghi đè điểm của tiến trình mới")
+    void testHaiTienTrinh_TienTrinhCuMatLeaseKhongDuocGhiDeDiemTienTrinhMoi() {
+        UUID userId = UUID.randomUUID();
+        UUID tinId = UUID.randomUUID();
 
         kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(
-                tin1Id, UUID.randomUUID(), "Căn hộ Q1", "Mô tả", "ban", "can_ho",
-                new BigDecimal("2000000000"), "vnd_tong", new BigDecimal("2000000000"),
-                BigDecimal.ZERO, new BigDecimal("50"), "Địa chỉ", "Quan 1",
+                tinId, UUID.randomUUID(), "Căn hộ Phú Mỹ Hưng", "Mô tả", "ban", "can_ho",
+                new BigDecimal("3000000000"), "vnd_tong", new BigDecimal("3000000000"),
+                BigDecimal.ZERO, new BigDecimal("80"), "Địa chỉ", "Quan 7",
                 ViTriToaDo.TOA_DO_MAC_DINH_TPHCM, now, null, "da_duyet", "hoat_dong", false
         ));
 
-        // Giả lập lease của instance 1 hết hạn và instance 2 tiếp quản ngay trước khi instance 1 ghi điểm
-        InMemoryLichSuXemRepository spyLichSu = new InMemoryLichSuXemRepository() {
+        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), userId, tinId, now.minus(1, ChronoUnit.MINUTES)));
+
+        // Giả lập tiến trình 1 bắt đầu chạy, nhưng ngay trước bước ghi thì tiến trình 2 tiếp quản lease và ghi điểm trước
+        class RaceConditionLeaseRepository extends InMemoryJobLeaseRepository {
+            private boolean daChenNgang = false;
+
             @Override
-            public List<LichSuXem> findByTaiKhoanId(UUID taiKhoanId) {
-                clock.advance(Duration.ofMinutes(3));
-                leaseRepository.acquireOrRenewLease(
-                        JobTinhDiemGoiYNenService.TEN_JOB,
-                        "instance-pod-02",
-                        Duration.ofMinutes(2),
-                        clock.instant()
-                );
-                return super.findByTaiKhoanId(taiKhoanId);
+            public synchronized boolean executeWithValidLease(String jobName, String leaseToken, Instant nowTime, Runnable action) {
+                if (!daChenNgang) {
+                    daChenNgang = true;
+                    // Giả lập thời gian trôi qua quá 2 phút khiến lease của instance 1 hết hạn
+                    Instant thoiDiemSauKhiHetHan = nowTime.plus(Duration.ofMinutes(3));
+                    // Tiến trình 2 giành lease hợp lệ và ghi trước điểm số 99.00
+                    acquireOrRenewLease(jobName, "instance-new-02", Duration.ofMinutes(2), thoiDiemSauKhiHetHan);
+                    diemGoiYRepository.save(new DiemGoiY(userId, tinId, new BigDecimal("99.00"), thoiDiemSauKhiHetHan));
+                }
+                return super.executeWithValidLease(jobName, leaseToken, nowTime, action);
             }
-        };
-        spyLichSu.save(new LichSuXem(UUID.randomUUID(), user1Id, tin1Id, now.minus(1, ChronoUnit.MINUTES)));
+        }
+
+        RaceConditionLeaseRepository raceLeaseRepo = new RaceConditionLeaseRepository();
 
         JobTinhDiemGoiYNenService instance1 = new JobTinhDiemGoiYNenService(
-                leaseRepository, spyLichSu, diemGoiYRepository, kiemTraTinAdapter,
-                thuatToanTinhDiem, clock, "instance-pod-01"
+                raceLeaseRepo, lichSuXemRepository, diemGoiYRepository, kiemTraTinAdapter,
+                thuatToanTinhDiem, fixedClock, "instance-old-01"
         );
 
-        JobTinhDiemGoiYNenService instance2 = new JobTinhDiemGoiYNenService(
-                leaseRepository, lichSuXemRepository, diemGoiYRepository, kiemTraTinAdapter,
-                thuatToanTinhDiem, clock, "instance-pod-02"
-        );
-
-        // Instance 1 bắt đầu chạy
+        // Tiến trình 1 chạy
         var ketQua1 = instance1.chayJobTinhDiemNen(Duration.ofMinutes(5));
 
-        // Instance 1 phải bị từ chối tại bước ghi vì mất quyền giữ lease
-        assertFalse(ketQua1.thanhCong(), "Instance 1 phải thất bại vì mất quyền giữ lease trước khi ghi");
-        assertEquals("Mất quyền giữ lease trong quá trình ghi điểm", ketQua1.thongDiep());
-        // Điểm của instance 1 không được lưu
-        assertTrue(diemGoiYRepository.findByTaiKhoanId(user1Id).isEmpty(), "Điểm không được ghi đè bởi tiến trình cũ đã mất lease");
+        // Tiến trình 1 phải nhận biết mình đã mất lease tại bước ghi và từ chối ghi
+        assertFalse(ketQua1.thanhCong(), "Tiến trình 1 phải thất bại vì đã mất lease tại bước ghi");
+        assertTrue(ketQua1.thongDiep().contains("Mất quyền giữ lease tại bước ghi"));
 
-        // Instance 2 (tiến trình đang nắm lease hợp lệ) chạy tính điểm và ghi thành công
-        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), user1Id, tin1Id, now.minus(1, ChronoUnit.MINUTES)));
-        var ketQua2 = instance2.chayJobTinhDiemNen(Duration.ofMinutes(5));
-        assertTrue(ketQua2.thanhCong(), "Instance 2 nắm lease hợp lệ phải tính và ghi thành công");
-        assertEquals(1, diemGoiYRepository.findByTaiKhoanId(user1Id).size(), "Điểm phải được ghi bởi tiến trình mới nắm lease");
+        // Điểm của tiến trình 2 không bị tiến trình 1 ghi đè
+        List<DiemGoiY> diemHienTai = diemGoiYRepository.findByTaiKhoanId(userId);
+        assertEquals(1, diemHienTai.size());
+        assertEquals(new BigDecimal("99.00"), diemHienTai.getFirst().diem(),
+                "Điểm phải là 99.00 của tiến trình 2, không bị tiến trình 1 ghi đè");
     }
 
     @Test
-    @DisplayName("Lưu mốc xử lý thành công - Tiếp tục từ mốc đó để không bỏ sót tương tác phát sinh trong lúc job chạy")
-    void testLuuMocXuLyThanhCongVaTiepTucTuMocDo() {
-        MutableClock clock = new MutableClock(now, ZoneOffset.UTC);
-
+    @DisplayName("Review Point 2: Lưu mốc xử lý thành công và không bỏ sót tương tác trong lúc job chạy")
+    void testLuuMocXuLyThanhCongVaKhongBoSotTuongTacTrongLucChay() {
         JobTinhDiemGoiYNenService jobService = new JobTinhDiemGoiYNenService(
                 leaseRepository, lichSuXemRepository, diemGoiYRepository, kiemTraTinAdapter,
-                thuatToanTinhDiem, clock, "worker-node-1"
+                thuatToanTinhDiem, fixedClock, "worker-node-1"
         );
 
         UUID user1Id = UUID.randomUUID();
@@ -196,66 +190,50 @@ class JobTinhDiemGoiYNenServiceTest {
         UUID tinId = UUID.randomUUID();
 
         kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(
-                tinId, UUID.randomUUID(), "Căn hộ Q1", "Mô tả", "ban", "can_ho",
-                new BigDecimal("2000000000"), "vnd_tong", new BigDecimal("2000000000"),
-                BigDecimal.ZERO, new BigDecimal("50"), "Địa chỉ", "Quan 1",
+                tinId, UUID.randomUUID(), "Căn hộ Landmark", "Mô tả", "ban", "can_ho",
+                new BigDecimal("4000000000"), "vnd_tong", new BigDecimal("4000000000"),
+                BigDecimal.ZERO, new BigDecimal("70"), "Địa chỉ", "Binh Thanh",
                 ViTriToaDo.TOA_DO_MAC_DINH_TPHCM, now, null, "da_duyet", "hoat_dong", false
         ));
 
-        // Lượt 1: T0 = now (10:00:00). User 1 có tương tác lúc 09:58:00
+        // 1. Lần chạy 1 tại thời điểm T0 = now (10:00:00).
+        // User 1 có tương tác lúc 09:58:00
         lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), user1Id, tinId, now.minus(2, ChronoUnit.MINUTES)));
 
-        var ketQua1 = jobService.chayJobTinhDiemNen(Duration.ofMinutes(5));
-        assertTrue(ketQua1.thanhCong());
-        assertEquals(1, ketQua1.soUserDaTinh());
-        assertEquals(Optional.of(now), jobService.getMocXuLyThanhCongCuoi(), "Mốc xử lý cuối phải được lưu là T0");
+        var ketQuaLuan1 = jobService.chayJobTinhDiemNen(Duration.ofMinutes(5));
+        assertTrue(ketQuaLuan1.thanhCong());
+        assertEquals(1, ketQuaLuan1.soUserDaTinh());
 
-        // Trong lúc job chạy xong hoặc ngay sau T0: User 2 có tương tác lúc T0 + 15 giây (10:00:15)
-        Instant thoiDiemTuongTacUser2 = now.plus(15, ChronoUnit.SECONDS);
-        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), user2Id, tinId, thoiDiemTuongTacUser2));
+        // Kiểm tra checkpoint đã được lưu mốc thành công là T0 = now
+        Optional<Instant> checkpoint = leaseRepository.findLastProcessedAt(JobTinhDiemGoiYNenService.TEN_JOB);
+        assertTrue(checkpoint.isPresent());
+        assertEquals(now, checkpoint.get());
 
-        // Lịch chạy fixedDelay 5 phút sau khi lượt 1 kết thúc -> T_next = T0 + 5 phút 30 giây (10:05:30)
-        // Nếu chỉ quét lùi 5 phút (10:05:30 - 5 phút = 10:00:30), tương tác lúc 10:00:15 sẽ bị BỎ SÓT!
-        // Nhưng do lưu mốc thành công cuối (10:00:00), lượt 2 quét từ 10:00:00 đến 10:05:30!
-        clock.advance(Duration.ofSeconds(330)); // 5 phút 30 giây
+        // 2. Trong lúc job chạy xong hoặc trước lượt chạy tiếp, User 2 có tương tác tại T0 + 30 giây (10:00:30)
+        Instant thoiDiemUser2Xem = now.plus(30, ChronoUnit.SECONDS);
+        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), user2Id, tinId, thoiDiemUser2Xem));
 
-        var ketQua2 = jobService.chayJobTinhDiemNen(Duration.ofMinutes(5));
-        assertTrue(ketQua2.thanhCong());
-        assertEquals(1, ketQua2.soUserDaTinh(), "User 2 tương tác lúc 10:00:15 phải được bắt và tính điểm");
-        assertEquals(Optional.of(clock.instant()), jobService.getMocXuLyThanhCongCuoi(), "Mốc xử lý cuối được cập nhật lên T_next");
+        // 3. Giả định lượt chạy 2 diễn ra sau 6 phút (10:06:00).
+        // Nếu quét lùi 5 phút (tức từ 10:01:00 đến 10:06:00) thì tương tác lúc 10:00:30 sẽ BỊ BỎ SÓT.
+        // Nhưng nhờ có mốc xử lý thành công (10:00:00), job tiếp tục quét từ 10:00:00 đến 10:06:00.
+        Instant nowLuot2 = now.plus(6, ChronoUnit.MINUTES);
+        Clock clockLuot2 = Clock.fixed(nowLuot2, ZoneOffset.UTC);
+        JobTinhDiemGoiYNenService jobServiceLuot2 = new JobTinhDiemGoiYNenService(
+                leaseRepository, lichSuXemRepository, diemGoiYRepository, kiemTraTinAdapter,
+                thuatToanTinhDiem, clockLuot2, "worker-node-2"
+        );
 
-        // Kiểm tra User 2 có điểm
+        var ketQuaLuan2 = jobServiceLuot2.chayJobTinhDiemNen(Duration.ofMinutes(5));
+        assertTrue(ketQuaLuan2.thanhCong());
+        // User 2 phải được phát hiện và xử lý, không bị bỏ sót
+        assertEquals(1, ketQuaLuan2.soUserDaTinh(), "User 2 tương tác lúc 10:00:30 phải được xử lý ở lượt chạy lúc 10:06:00");
         List<DiemGoiY> diemUser2 = diemGoiYRepository.findByTaiKhoanId(user2Id);
         assertEquals(1, diemUser2.size());
         assertEquals(tinId, diemUser2.getFirst().tinId());
-    }
 
-    static class MutableClock extends Clock {
-        private Instant currentInstant;
-        private final ZoneId zone;
-
-        public MutableClock(Instant initialInstant, ZoneId zone) {
-            this.currentInstant = initialInstant;
-            this.zone = zone;
-        }
-
-        public void advance(Duration duration) {
-            this.currentInstant = this.currentInstant.plus(duration);
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return zone;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return new MutableClock(currentInstant, zone);
-        }
-
-        @Override
-        public Instant instant() {
-            return currentInstant;
-        }
+        // Checkpoint mới được cập nhật lên 10:06:00
+        Optional<Instant> checkpointLuot2 = leaseRepository.findLastProcessedAt(JobTinhDiemGoiYNenService.TEN_JOB);
+        assertTrue(checkpointLuot2.isPresent());
+        assertEquals(nowLuot2, checkpointLuot2.get());
     }
 }

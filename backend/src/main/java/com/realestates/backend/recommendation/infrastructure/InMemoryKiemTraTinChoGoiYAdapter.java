@@ -146,7 +146,6 @@ public class InMemoryKiemTraTinChoGoiYAdapter implements KiemTraTinChoGoiYPort {
                 .filter(ThongTinTinGoiY::hopLeCongKhaiBR01)
                 .filter(ThongTinTinGoiY::coGoiTaiTroHieuLuc)
                 .filter(t -> thoaManTieuChi(t, tieuChi))
-                .limit(50)
                 .toList();
     }
 
