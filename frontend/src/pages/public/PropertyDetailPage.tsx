@@ -169,9 +169,9 @@ function formatDateTimeVi(isoString: string): string {
 
 export function PropertyDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const navigate = useNavigate();
   const location = useLocation();
-  const { isAuthenticated, user } = useAuth();
+  const navigate = useNavigate();
+  const { isAuthenticated, isUser, user } = useAuth();
 
   const [listing, setListing] = useState<TinCongKhaiDto | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -202,13 +202,25 @@ export function PropertyDetailPage() {
         if (!active) return;
         setListing(data);
         setIsLoading(false);
+        if (
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+            id
+          ) &&
+          isAuthenticated &&
+          isUser &&
+          user?.emailDaXacMinh
+        ) {
+          searchService.recordListingView(id).catch((err) => {
+            console.warn("Không thể ghi nhận lượt xem tin:", err);
+          });
+        }
       })
       .catch((err: unknown) => {
         if (!active) return;
         const status = (err as { response?: { status?: number } })?.response
           ?.status;
 
-        // 1. Kiểm tra nếu người dùng bấm xem từ trang Quản lý tin đăng cá nhân (/quan-ly-tin)
+        // Giữ preview được truyền từ trang quản lý tin của chính người dùng.
         const statePreview = (
           location.state as { previewMyListing?: MyListingItem } | null
         )?.previewMyListing;
@@ -228,7 +240,7 @@ export function PropertyDetailPage() {
           return;
         }
 
-        // 2. Nếu là ID số của dữ liệu mẫu minh họa khi xem demo
+        // Nếu là ID số của dữ liệu mẫu minh họa khi xem demo
         if (/^\d+$/.test(id)) {
           const demo = buildDemoTinCongKhai(Number(id));
           if (demo) {
@@ -251,7 +263,7 @@ export function PropertyDetailPage() {
     return () => {
       active = false;
     };
-  }, [id, location.state, user?.hoTen, user?.soDienThoai]);
+  }, [id, isAuthenticated, isUser, location.state, user?.emailDaXacMinh, user?.hoTen, user?.soDienThoai]);
 
   // Kiểm tra trạng thái đã lưu trong danh sách yêu thích (đọc đủ các trang ngoài 50 mục đầu - M14)
   useEffect(() => {
