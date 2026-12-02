@@ -597,15 +597,16 @@ class QuanLyGoiDayTinApplicationServiceTest {
         assertEquals(lanDau.goi().id(), replay.goi().id());
         assertEquals(lanDau.goi().hetHanLuc(), replay.goi().hetHanLuc());
 
-        // Khi mất cả dữ liệu lịch sử lan_mua_goi lẫn trường trong snapshot -> báo lỗi rõ ràng
+        // Khi mất cả dữ liệu lịch sử lẫn trường trong snapshot -> báo lỗi rõ ràng (không trả hạn/thời lượng null)
         InMemoryLanMuaGoiRepository emptyLanMuaRepo = new InMemoryLanMuaGoiRepository();
+        InMemoryGoiDayTinRepository emptyAuditGoiRepo = new InMemoryGoiDayTinRepository();
         QuanLyGoiDayTinApplicationService serviceThieuLichSu = new QuanLyGoiDayTinApplicationService(
                 permissionService,
                 taiKhoanRepository,
                 kiemTraTinAdapter,
                 viDienTuRepository,
                 giaoDichViRepository,
-                goiDayTinRepository,
+                emptyAuditGoiRepo,
                 emptyLanMuaRepo,
                 fixedClock
         );
@@ -618,5 +619,60 @@ class QuanLyGoiDayTinApplicationServiceTest {
                         new YeuCauMuaGoiRequest("7_ngay", null, false)
                 )
         );
+    }
+
+    @Test
+    @DisplayName("Review Điểm 2: Replay gói cộng dồn (7 ngày + 30 ngày = 37 ngày) khi snapshot thiếu hạn và gói đã hết hạn vẫn giữ đúng 37 ngày")
+    void testReplayGoiCongDonSnapshotThieuTruongSauKhiGoiHetHanVanGiu37Ngay() {
+        viDienTuService.khoiTaoSoDuThuNhatQuan(chuId, new BigDecimal("500000"), "Khởi tạo ví 500k");
+
+        // Lần 1: Mua gói 7 ngày -> còn 7 ngày
+        goiDayTinService.muaGoi(
+                cookieChinhChu,
+                tinId,
+                "INTENT_BASE_7D",
+                new YeuCauMuaGoiRequest("7_ngay", null, false)
+        );
+
+        // Lần 2: Cộng dồn gói 30 ngày -> tổng 37 ngày
+        KetQuaMuaGoiResponse lanCongDon = goiDayTinService.muaGoi(
+                cookieChinhChu,
+                tinId,
+                "INTENT_STACK_30D",
+                new YeuCauMuaGoiRequest("30_ngay", null, true)
+        );
+        assertEquals(Duration.ofDays(37).getSeconds(), lanCongDon.goi().thoiLuongConLaiGiay());
+        assertEquals(nowFixed.plus(Duration.ofDays(37)), lanCongDon.goi().hetHanLuc());
+
+        // Làm snapshot của giao dịch cộng dồn thiếu hetHanLuc, thoiLuongConLaiGiay và trangThaiGoi
+        ViDienTu vi = viDienTuRepository.findByTaiKhoanId(chuId).orElseThrow();
+        GiaoDichVi gdCongDon = giaoDichViRepository.findByViIdAndLoaiAndMaYDinh(
+                vi.id(), "mua_goi", "INTENT_STACK_30D"
+        ).orElseThrow();
+        String snapshotThieu = "{\"thanhCong\":true,\"thongDiep\":\"Mua và kích hoạt gói đẩy tin thành công\","
+                + "\"giaoDichId\":\"" + gdCongDon.id() + "\",\"soDuSauVnd\":\"" + gdCongDon.soDuSau().toPlainString() + "\"}";
+        giaoDichViRepository.save(new GiaoDichVi(
+                gdCongDon.id(), gdCongDon.viId(), gdCongDon.loai(), gdCongDon.trangThai(), gdCongDon.chieuBienDong(),
+                gdCongDon.soTien(), gdCongDon.soDuTruoc(), gdCongDon.soDuSau(), gdCongDon.maYDinh(), gdCongDon.duLieuBam(),
+                snapshotThieu, gdCongDon.giaoDichGocId(), gdCongDon.maThuTienCong(),
+                gdCongDon.thoiDiemGhiNhan(), gdCongDon.ghiChu()
+        ));
+
+        // Cho gói hết hạn trước khi replay
+        GoiDayTin goiHienTai = goiDayTinRepository.findById(lanCongDon.goi().id()).orElseThrow();
+        goiDayTinRepository.save(goiHienTai.chuyenHetHan());
+
+        KetQuaMuaGoiResponse replay = goiDayTinService.muaGoi(
+                cookieChinhChu,
+                tinId,
+                "INTENT_STACK_30D",
+                new YeuCauMuaGoiRequest("30_ngay", null, true)
+        );
+
+        assertEquals("dang_hoat_dong", replay.goi().trangThai());
+        assertEquals(lanCongDon.lanMuaId(), replay.lanMuaId());
+        assertEquals(lanCongDon.goi().id(), replay.goi().id());
+        assertEquals(nowFixed.plus(Duration.ofDays(37)), replay.goi().hetHanLuc());
+        assertEquals(Duration.ofDays(37).getSeconds(), replay.goi().thoiLuongConLaiGiay());
     }
 }

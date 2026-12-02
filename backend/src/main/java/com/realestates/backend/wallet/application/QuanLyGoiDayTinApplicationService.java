@@ -551,7 +551,30 @@ public class QuanLyGoiDayTinApplicationService {
         }
 
         if (goiId == null || lanMuaId == null || trangThaiGoi == null || hetHanLuc == null || thoiLuongGiay == null) {
+            Optional<GoiDayTinRepository.ThongTinKiemToanGoi> auditOpt =
+                    goiDayTinRepository.findNhatKyKiemToanTheoGiaoDichId(giaoDichCu.id());
             Optional<LanMuaGoi> lanMuaOpt = lanMuaGoiRepository.findByGiaoDichViId(giaoDichCu.id());
+
+            Instant thoiDiemMua = lanMuaOpt.map(LanMuaGoi::thoiDiemMua)
+                    .or(() -> auditOpt.map(GoiDayTinRepository.ThongTinKiemToanGoi::thoiDiem))
+                    .orElse(giaoDichCu.thoiDiemGhiNhan());
+
+            if (auditOpt.isPresent()) {
+                GoiDayTinRepository.ThongTinKiemToanGoi audit = auditOpt.get();
+                if (lanMuaId == null) {
+                    lanMuaId = audit.lanMuaId();
+                }
+                if (goiId == null) {
+                    goiId = audit.goiId();
+                }
+                if (hetHanLuc == null) {
+                    hetHanLuc = audit.hetHanLuc();
+                }
+                if (trangThaiGoi == null) {
+                    trangThaiGoi = "dang_hoat_dong";
+                }
+            }
+
             if (lanMuaOpt.isPresent()) {
                 LanMuaGoi lanMua = lanMuaOpt.get();
                 if (lanMuaId == null) {
@@ -563,16 +586,14 @@ public class QuanLyGoiDayTinApplicationService {
                 if (trangThaiGoi == null) {
                     trangThaiGoi = "dang_hoat_dong";
                 }
-                if (hetHanLuc == null) {
-                    hetHanLuc = lanMua.thoiDiemMua().plus(lanMua.thoiLuongDaCap());
-                }
-                if (thoiLuongGiay == null) {
-                    thoiLuongGiay = lanMua.thoiLuongDaCap().getSeconds();
-                }
+            }
+
+            if (thoiLuongGiay == null && hetHanLuc != null && thoiDiemMua != null) {
+                thoiLuongGiay = Math.max(0L, hetHanLuc.getEpochSecond() - thoiDiemMua.getEpochSecond());
             }
         }
 
-        if (goiId == null || lanMuaId == null || trangThaiGoi == null) {
+        if (goiId == null || lanMuaId == null || trangThaiGoi == null || hetHanLuc == null || thoiLuongGiay == null) {
             throw new IllegalStateException(
                     "Không đủ dữ liệu lịch sử của lần mua để phát lại kết quả giao dịch " + giaoDichCu.id()
             );
