@@ -142,7 +142,7 @@ class PostgreSqlJobLeaseFencingTests {
 
     @Test
     void lateCommittedViewAfterJobAdvancedCheckpointIsStillPickedUp() throws Exception {
-        String jobName = "tinh_diem_goi_y";
+        String jobName = JobTinhDiemGoiYNenService.TEN_JOB;
         UUID userId = insertAccount("late-commit-user");
         UUID tinId = insertListing(userId);
         Instant t1 = Instant.parse("2026-11-24T10:00:00Z");

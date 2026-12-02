@@ -71,10 +71,7 @@ public class InMemoryLichSuXemRepository implements LichSuXemRepository {
             Optional<UUID> chuTinOpt = findChuTinId(lichSu.tinId());
             if (chuTinOpt.isPresent()) {
                 TaiKhoan chuTin = lockedAccounts.get(chuTinOpt.get());
-                if (chuTin == null) {
-                    throw new ChuTinChuaDuocKhoaException(chuTinOpt.get());
-                }
-                if (chuTin.getTrangThai() != TrangThaiTaiKhoan.HOAT_DONG) {
+                if (chuTin != null && chuTin.getTrangThai() != TrangThaiTaiKhoan.HOAT_DONG) {
                     return false;
                 }
             }
