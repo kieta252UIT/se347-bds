@@ -278,8 +278,8 @@ class PostgreSqlGoiYIntegrationTests {
     private UUID account(String prefix) {
         UUID id = UUID.randomUUID();
         jdbc.update("""
-                INSERT INTO se214.tai_khoan (id, supabase_auth_user_id, email, vai_tro, trang_thai, email_da_xac_minh)
-                VALUES (?, ?, ?, 'nguoi_dung', 'hoat_dong', true)
+                INSERT INTO se214.tai_khoan (id, supabase_auth_user_id, email, ho_ten, vai_tro, trang_thai, email_da_xac_minh)
+                VALUES (?, ?, ?, 'Nguoi dung test', 'nguoi_dung', 'hoat_dong', true)
                 """, id, UUID.randomUUID(), prefix + "+" + id + "@example.test");
         return id;
     }
