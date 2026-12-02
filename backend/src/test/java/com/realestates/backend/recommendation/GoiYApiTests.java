@@ -69,7 +69,7 @@ class GoiYApiTests {
         kiemTraTinAdapter = new InMemoryKiemTraTinChoGoiYAdapter();
         kiemTraTinAdapter.clear();
         diemGoiYRepository = new InMemoryDiemGoiYRepository();
-        lichSuXemRepository = new InMemoryLichSuXemRepository();
+        lichSuXemRepository = new InMemoryLichSuXemRepository(kiemTraTinAdapter);
 
         Clock fixedClock = Clock.fixed(now, ZoneOffset.UTC);
         Random random = new Random(100);
@@ -95,7 +95,6 @@ class GoiYApiTests {
 
         GoiYController controller = new GoiYController(
                 goiYApplicationService,
-                tuongTacApplicationService,
                 cookieConfig
         );
 
@@ -201,7 +200,7 @@ class GoiYApiTests {
                         .cookie(new Cookie(sessionCookieName, "token-123")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.goiYTuNhien[0].tinId").value(tinThuongId.toString()))
-                .andExpect(jsonPath("$.goiYTuNhien[0].diemGoiY").value(85.50));
+                .andExpect(jsonPath("$.goiYTuNhien[0].diemGoiY").value(89.85));
     }
 
     // =========================================================================
@@ -211,7 +210,8 @@ class GoiYApiTests {
     @Test
     @DisplayName("API POST /api/listings/{listingId}/views - Khách chưa đăng nhập -> trả 401 CHUA_DANG_NHAP")
     void testPostViews_KhachChuaDangNhap_Tra401() throws Exception {
-        Mockito.when(permissionService.kiemTraQuyenThaoTac(isNull(), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
+        Mockito.when(permissionService.thucThiGhiNhieuTaiKhoanCoKiemLaiQuyenTrongTransaction(
+                        isNull(), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new UnauthenticatedSessionException());
 
         mockMvc.perform(post("/api/listings/{listingId}/views", tinThuongId))
@@ -224,7 +224,8 @@ class GoiYApiTests {
     @Test
     @DisplayName("API POST /api/listings/{listingId}/views - Kiểm duyệt viên (KDV) -> trả 403 KHONG_DU_QUYEN")
     void testPostViews_KiemDuyetVien_Tra403() throws Exception {
-        Mockito.when(permissionService.kiemTraQuyenThaoTac(eq("kdv-token"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
+        Mockito.when(permissionService.thucThiGhiNhieuTaiKhoanCoKiemLaiQuyenTrongTransaction(
+                        eq("kdv-token"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new InsufficientPermissionException("Vai trò kiem_duyet_vien không được phép thực hiện thao tác GHI_NHAN_LUOT_XEM_TIN."));
 
         mockMvc.perform(post("/api/listings/{listingId}/views", tinThuongId)
@@ -238,7 +239,8 @@ class GoiYApiTests {
     @Test
     @DisplayName("API POST /api/listings/{listingId}/views - Quản trị viên (QTV) -> trả 403 KHONG_DU_QUYEN")
     void testPostViews_QuanTriVien_Tra403() throws Exception {
-        Mockito.when(permissionService.kiemTraQuyenThaoTac(eq("qtv-token"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
+        Mockito.when(permissionService.thucThiGhiNhieuTaiKhoanCoKiemLaiQuyenTrongTransaction(
+                        eq("qtv-token"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new InsufficientPermissionException("Vai trò quan_tri_vien không được phép thực hiện thao tác GHI_NHAN_LUOT_XEM_TIN."));
 
         mockMvc.perform(post("/api/listings/{listingId}/views", tinThuongId)
@@ -256,8 +258,7 @@ class GoiYApiTests {
                 UUID.randomUUID(), userId, "hash", "user@test.com", "Test User", "0900000000",
                 VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true, 0L
         );
-        Mockito.when(permissionService.kiemTraQuyenThaoTac(eq("user-token"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
-                .thenReturn(principal);
+        stubViewTx("user-token", principal);
 
         mockMvc.perform(post("/api/listings/{listingId}/views", tinThuongId)
                         .cookie(new Cookie(sessionCookieName, "user-token")))
@@ -278,13 +279,23 @@ class GoiYApiTests {
                 UUID.randomUUID(), userId, "hash", "user@test.com", "Test User", "0900000000",
                 VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true, 0L
         );
-        Mockito.when(permissionService.kiemTraQuyenThaoTac(eq("user-token"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
-                .thenReturn(principal);
+        stubViewTx("user-token", principal);
 
         mockMvc.perform(post("/api/listings/{listingId}/views", tinKhongTonTai)
                         .cookie(new Cookie(sessionCookieName, "user-token")))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.maLoi").value("KHONG_TIM_THAY"));
+    }
+
+    private void stubViewTx(String cookie, PrincipalPhienHienTai principal) {
+        Mockito.when(permissionService.thucThiGhiNhieuTaiKhoanCoKiemLaiQuyenTrongTransaction(
+                        eq(cookie), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), any(), any(), any(), any(), any(), any()))
+                .thenAnswer(inv -> {
+                    @SuppressWarnings("unchecked")
+                    java.util.function.BiFunction<PrincipalPhienHienTai, java.util.Map<UUID, com.realestates.backend.auth.domain.TaiKhoan>, Boolean> fn =
+                            inv.getArgument(7);
+                    return fn.apply(principal, java.util.Map.of());
+                });
     }
 
     @Test
@@ -297,29 +308,87 @@ class GoiYApiTests {
     }
 
     @Test
-    @DisplayName("API POST /api/recommendations/interactions - Tương thích ngược delegate sang ghi nhận lượt xem")
-    void testPostInteraction_TuongThichNguoc() throws Exception {
-        PrincipalPhienHienTai principal = new PrincipalPhienHienTai(
-                UUID.randomUUID(), userId, "hash", "user@test.com", "Test User", "0900000000",
-                VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true, 0L
-        );
-        Mockito.when(permissionService.kiemTraQuyenThaoTac(eq("token-123"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
-                .thenReturn(principal);
+    @DisplayName("Review Điểm 7: GET /api/recommendations với GPS 1e1000 hoặc giaMin > giaMax -> 400 DU_LIEU_KHONG_HOP_LE")
+    void testGetGoiY_TieuChiSai_Tra400DuLieuKhongHopLe() throws Exception {
+        Mockito.when(permissionService.phanGiaiPrincipalTuyChonChoYeuCauCongKhai(any()))
+                .thenReturn(Optional.empty());
 
-        String jsonBody = """
-                {
-                    "tinId": "%s",
-                    "loaiTuongTac": "xem"
-                }
-                """.formatted(tinThuongId);
+        mockMvc.perform(get("/api/recommendations")
+                        .param("viDo", "1e1000")
+                        .param("kinhDo", "106.7"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.maLoi").value("DU_LIEU_KHONG_HOP_LE"));
 
-        mockMvc.perform(post("/api/recommendations/interactions")
-                        .cookie(new Cookie(sessionCookieName, "token-123"))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(jsonBody))
+        mockMvc.perform(get("/api/recommendations")
+                        .param("giaMin", "5000000000")
+                        .param("giaMax", "1000000000"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.maLoi").value("DU_LIEU_KHONG_HOP_LE"));
+    }
+
+    @Test
+    @DisplayName("Review Điểm 11: InMemoryKiemTraTinChoGoiYAdapter đọc tin thật vừa được duyệt từ InMemoryTinDangRepository")
+    void testInMemoryAdapterDocTinThatTuKhoTin() throws Exception {
+        var anhTinRepo = new com.realestates.backend.listing.infrastructure.InMemoryAnhTinRepository();
+        var tinDangRepo = new com.realestates.backend.listing.infrastructure.InMemoryTinDangRepository(anhTinRepo);
+        var taiKhoanRepo = new com.realestates.backend.auth.infrastructure.InMemoryTaiKhoanRepository();
+        var goiRepo = new com.realestates.backend.wallet.infrastructure.InMemoryGoiDayTinRepository();
+
+        UUID ownerId = UUID.randomUUID();
+        taiKhoanRepo.save(com.realestates.backend.auth.domain.TaiKhoan.khoiPhucTuLuuTru(
+                ownerId, UUID.randomUUID(), "owner@test.local", "Chủ tin", "0901234567",
+                VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true, 0L, "san_sang", now, now, now));
+
+        UUID anhId = UUID.randomUUID();
+        anhTinRepo.luuAnhTam(anhId, ownerId, "a.jpg", "a-d.jpg",
+                com.realestates.backend.listing.domain.DinhDangAnh.JPEG, 1024);
+        var noiDung = new com.realestates.backend.listing.domain.NoiDungTinDauVao(
+                "Căn hộ thật vừa duyệt", "Mô tả chi tiết căn hộ thật",
+                com.realestates.backend.listing.domain.LoaiGiaoDich.BAN,
+                com.realestates.backend.listing.domain.LoaiBds.CAN_HO,
+                new BigDecimal("2500000000"),
+                com.realestates.backend.listing.domain.DonViGiaTin.VND_TONG,
+                new BigDecimal("60"), "123 Lê Lợi", "quan_1", "10.7769", "106.7009");
+        var created = tinDangRepo.taoTinMoiTrongTransaction(
+                new com.realestates.backend.listing.domain.TinDangRepository.DuLieuTaoTin(
+                        ownerId, noiDung, java.util.List.of(anhId), "dat",
+                        java.time.LocalDate.of(2026, 11, 24), now, "KEY_REAL_1", "hash1", "{}"));
+        tinDangRepo.datTrangThaiTinChoTest(
+                created.tinId(),
+                com.realestates.backend.listing.domain.TinDangRepository.TRANG_THAI_DA_DUYET,
+                created.phienBanHienTaiId());
+
+        var realAdapter = new InMemoryKiemTraTinChoGoiYAdapter(tinDangRepo, taiKhoanRepo, goiRepo);
+        var realLichSuRepo = new InMemoryLichSuXemRepository(realAdapter);
+        var realTuongTacService = new TuongTacApplicationService(
+                permissionService, realLichSuRepo, realAdapter, Clock.fixed(now, ZoneOffset.UTC));
+        var realGoiYService = new GoiYApplicationService(
+                permissionService, realAdapter, diemGoiYRepository, new ThuatToanTinhDiemGoiY(),
+                Clock.fixed(now, ZoneOffset.UTC), new Random(1));
+
+        PrincipalPhienHienTai viewer = new PrincipalPhienHienTai(
+                UUID.randomUUID(), userId, "hash", "viewer@test.local", "Viewer", "0900000000",
+                VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true, 0L);
+        stubViewTx("real-user-token", viewer);
+        Mockito.when(permissionService.phanGiaiPrincipalTuyChonChoYeuCauCongKhai(any()))
+                .thenReturn(Optional.empty());
+
+        var realCookieConfig = Mockito.mock(AuthSessionCookieConfig.class);
+        Mockito.when(realCookieConfig.getSessionCookieName()).thenReturn(sessionCookieName);
+        MockMvc realMvc = MockMvcBuilders.standaloneSetup(
+                        new GoiYController(realGoiYService, realCookieConfig),
+                        new LuotXemTinController(realTuongTacService, realCookieConfig))
+                .setControllerAdvice(new AuthExceptionHandler(), new ListingExceptionHandler())
+                .build();
+
+        realMvc.perform(post("/api/listings/{listingId}/views", created.tinId())
+                        .cookie(new Cookie(sessionCookieName, "real-user-token")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.thanhCong").value(true));
+        assertThat(realLichSuRepo.findByTaiKhoanId(userId)).hasSize(1);
 
-        assertThat(lichSuXemRepository.findByTaiKhoanId(userId)).hasSize(1);
+        realMvc.perform(get("/api/recommendations"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.goiYTuNhien[0].tinId").value(created.tinId().toString()));
     }
 }

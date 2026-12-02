@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
 
@@ -14,6 +15,16 @@ import org.springframework.stereotype.Repository;
 public class InMemoryLichSuXemRepository implements LichSuXemRepository {
 
     private final CopyOnWriteArrayList<LichSuXem> store = new CopyOnWriteArrayList<>();
+    private final KiemTraTinChoGoiYPort kiemTraTinPort;
+
+    public InMemoryLichSuXemRepository() {
+        this(null);
+    }
+
+    @Autowired
+    public InMemoryLichSuXemRepository(@Autowired(required = false) KiemTraTinChoGoiYPort kiemTraTinPort) {
+        this.kiemTraTinPort = kiemTraTinPort;
+    }
 
     @Override
     public synchronized void save(LichSuXem lichSu) {
@@ -29,6 +40,18 @@ public class InMemoryLichSuXemRepository implements LichSuXemRepository {
         if (!daTonTai) {
             store.add(lichSu);
         }
+    }
+
+    @Override
+    public synchronized boolean saveIfTinCongKhai(LichSuXem lichSu) {
+        if (lichSu == null || lichSu.tinId() == null) {
+            return false;
+        }
+        if (kiemTraTinPort != null && !kiemTraTinPort.kiemTraTinHopLeCongKhai(lichSu.tinId(), lichSu.thoiDiemXem())) {
+            return false;
+        }
+        save(lichSu);
+        return true;
     }
 
     @Override

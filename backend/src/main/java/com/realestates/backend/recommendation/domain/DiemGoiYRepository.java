@@ -1,5 +1,6 @@
 package com.realestates.backend.recommendation.domain;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -15,4 +16,15 @@ public interface DiemGoiYRepository {
     void saveAll(List<DiemGoiY> danhSachDiem);
 
     void deleteByTaiKhoanId(UUID taiKhoanId);
+
+    default void danhDauCanTinhLai(UUID taiKhoanId, Instant thoiDiem) {
+    }
+
+    default List<UUID> findTaiKhoanCanTinhLaiTrongKhoang(Instant tuThoiDiem, Instant denThoiDiem) {
+        return List.of();
+    }
+
+    default List<UUID> findTinYeuThichByTaiKhoanId(UUID taiKhoanId) {
+        return List.of();
+    }
 }

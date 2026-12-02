@@ -1,0 +1,317 @@
+package com.realestates.backend.integration;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.realestates.backend.BackendApplication;
+import com.realestates.backend.auth.application.AuthBrowserSessionLifecyclePort;
+import com.realestates.backend.auth.application.CurrentPermissionAndCsrfService;
+import com.realestates.backend.auth.controller.CsrfAndOriginProtectionFilter;
+import com.realestates.backend.auth.domain.PhienXacThuc;
+import com.realestates.backend.auth.domain.PhienXacThucRepository;
+import com.realestates.backend.auth.domain.TaiKhoan;
+import com.realestates.backend.auth.domain.TaiKhoanRepository;
+import com.realestates.backend.auth.domain.TrangThaiTaiKhoan;
+import com.realestates.backend.auth.domain.VaiTroTaiKhoan;
+import com.realestates.backend.auth.exception.AuthExceptionHandler;
+import com.realestates.backend.auth.exception.AuthSessionSecurityExceptionHandler;
+import com.realestates.backend.config.AuthSessionCookieConfig;
+import com.realestates.backend.config.WebConfig;
+import com.realestates.backend.database.TestDatabaseSettings;
+import com.realestates.backend.exception.GlobalApiExceptionHandler;
+import com.realestates.backend.listing.exception.ListingExceptionHandler;
+import com.realestates.backend.recommendation.application.GoiYApplicationService;
+import com.realestates.backend.recommendation.application.ThuatToanTinhDiemGoiY;
+import com.realestates.backend.recommendation.application.TuongTacApplicationService;
+import com.realestates.backend.recommendation.controller.GoiYController;
+import com.realestates.backend.recommendation.controller.LuotXemTinController;
+import com.realestates.backend.recommendation.domain.DiemGoiYRepository;
+import com.realestates.backend.recommendation.domain.JobLeaseRepository;
+import com.realestates.backend.recommendation.domain.LichSuXem;
+import com.realestates.backend.recommendation.domain.LichSuXemRepository;
+import com.realestates.backend.recommendation.domain.TieuChiGoiY;
+import com.realestates.backend.recommendation.infrastructure.KiemTraTinChoGoiYPort.ThongTinTinGoiY;
+import com.realestates.backend.recommendation.infrastructure.PostgreSqlKiemTraTinChoGoiYAdapter;
+import jakarta.servlet.http.Cookie;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Random;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockServletContext;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
+import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+
+@SpringBootTest(
+        classes = BackendApplication.class,
+        properties = {
+                "app.repository.type=postgres",
+                "spring.task.scheduling.enabled=false"
+        }
+)
+@ContextConfiguration(initializers = TestDatabaseSettings.SpringInitializer.class)
+class PostgreSqlGoiYIntegrationTests {
+
+    private static final String ORIGIN = "https://localhost";
+    private static final Instant T0 = Instant.parse("2026-11-24T10:00:00Z");
+
+    @Autowired private JdbcTemplate jdbc;
+    @Autowired private PostgreSqlKiemTraTinChoGoiYAdapter adapter;
+    @Autowired private LichSuXemRepository lichSuXemRepository;
+    @Autowired private DiemGoiYRepository diemGoiYRepository;
+    @Autowired private JobLeaseRepository jobLeaseRepository;
+    @Autowired private TaiKhoanRepository taiKhoanRepository;
+    @Autowired private PhienXacThucRepository phienXacThucRepository;
+    @Autowired private CurrentPermissionAndCsrfService permissionAndCsrfService;
+    @Autowired private AuthBrowserSessionLifecyclePort sessionLifecyclePort;
+    @Autowired private AuthSessionCookieConfig cookieConfig;
+
+    private AnnotationConfigWebApplicationContext mvcContext;
+    private MockMvc mockMvc;
+
+    @Configuration
+    @EnableWebMvc
+    @Import({
+            WebConfig.class,
+            AuthSessionSecurityExceptionHandler.class,
+            AuthExceptionHandler.class,
+            ListingExceptionHandler.class,
+            GlobalApiExceptionHandler.class
+    })
+    static class TestMvcConfig {
+        static GoiYController goiYController;
+        static LuotXemTinController luotXemTinController;
+
+        @Bean GoiYController goiYController() { return goiYController; }
+        @Bean LuotXemTinController luotXemTinController() { return luotXemTinController; }
+    }
+
+    @BeforeEach
+    void setUpMvc() {
+        GoiYApplicationService goiYService = new GoiYApplicationService(
+                permissionAndCsrfService, adapter, diemGoiYRepository, jobLeaseRepository,
+                new ThuatToanTinhDiemGoiY(), Clock.fixed(T0, ZoneOffset.UTC), new Random(42));
+        TuongTacApplicationService tuongTacService = new TuongTacApplicationService(
+                permissionAndCsrfService, lichSuXemRepository, adapter, Clock.fixed(T0, ZoneOffset.UTC));
+        TestMvcConfig.goiYController = new GoiYController(goiYService, cookieConfig);
+        TestMvcConfig.luotXemTinController = new LuotXemTinController(tuongTacService, cookieConfig);
+
+        mvcContext = new AnnotationConfigWebApplicationContext();
+        mvcContext.setServletContext(new MockServletContext());
+        mvcContext.register(TestMvcConfig.class);
+        mvcContext.refresh();
+
+        mockMvc = MockMvcBuilders.webAppContextSetup(mvcContext)
+                .addFilters(new CsrfAndOriginProtectionFilter(permissionAndCsrfService, cookieConfig))
+                .build();
+    }
+
+    @AfterEach
+    void tearDownMvc() {
+        if (mvcContext != null) {
+            mvcContext.close();
+        }
+    }
+
+    @Test
+    @Transactional
+    @DisplayName("Review Điểm 4: Bộ lọc giá và loại gói tài trợ chạy trong SQL trước khi giới hạn nên không cắt mất tin cũ hợp lệ")
+    void priceAndNaturalFiltersRunBeforeLimit() {
+        UUID owner = account("natural-owner");
+        UUID reviewer = account("natural-rev");
+        String khuVuc = "GOIY-NAT-" + UUID.randomUUID();
+        UUID expected = null;
+        for (int i = 0; i < 201; i++) {
+            boolean oldMatching = i == 200;
+            UUID listingId = UUID.randomUUID();
+            UUID versionId = UUID.randomUUID();
+            if (oldMatching) expected = listingId;
+            Instant posted = oldMatching ? T0.minusSeconds(86400) : T0.minusSeconds(3600 - i);
+            insertListing(listingId, versionId, owner, reviewer, khuVuc,
+                    oldMatching ? new BigDecimal("1500000000") : new BigDecimal("1000000"), posted);
+        }
+
+        var result = adapter.layDanhSachTinCongKhaiHopLe(
+                new TieuChiGoiY(null, null, new BigDecimal("1000000000"), null, khuVuc), T0);
+        assertThat(result.stream().map(ThongTinTinGoiY::tinId).toList()).containsExactly(expected);
+    }
+
+    @Test
+    @Transactional
+    @DisplayName("Review Điểm 5: > 50 tin tài trợ đủ điều kiện + bộ lọc giá đều được trả về để lấy mẫu ngẫu nhiên toàn tập")
+    void sponsoredPoolReturnsAllEligibleBeyond50AndFiltersPrice() {
+        UUID owner = account("spon-owner");
+        UUID reviewer = account("spon-rev");
+        String khuVuc = "GOIY-SPON-" + UUID.randomUUID();
+        for (int i = 0; i < 55; i++) {
+            UUID listingId = UUID.randomUUID();
+            UUID versionId = UUID.randomUUID();
+            insertListing(listingId, versionId, owner, reviewer, khuVuc, new BigDecimal("2000000000"), T0.minusSeconds(i));
+            jdbc.update("""
+                    INSERT INTO se214.goi_day_tin (id, tin_id, trang_thai, thoi_luong_con_lai, het_han_luc)
+                    VALUES (?, ?, 'dang_hoat_dong', interval '0 seconds', ?)
+                    """, UUID.randomUUID(), listingId, Timestamp.from(T0.plusSeconds(3600)));
+        }
+        // Thêm 1 tin tài trợ ngoài khoảng giá
+        UUID tooCheap = UUID.randomUUID();
+        insertListing(tooCheap, UUID.randomUUID(), owner, reviewer, khuVuc, new BigDecimal("500000000"), T0);
+        jdbc.update("""
+                INSERT INTO se214.goi_day_tin (id, tin_id, trang_thai, thoi_luong_con_lai, het_han_luc)
+                VALUES (?, ?, 'dang_hoat_dong', interval '0 seconds', ?)
+                """, UUID.randomUUID(), tooCheap, Timestamp.from(T0.plusSeconds(3600)));
+
+        var sponsored = adapter.layDanhSachTinTaiTroHopLe(
+                new TieuChiGoiY(null, null, new BigDecimal("1000000000"), null, khuVuc), T0);
+        assertThat(sponsored).hasSize(55);
+        assertThat(sponsored.stream().map(ThongTinTinGoiY::tinId)).doesNotContain(tooCheap);
+    }
+
+    @Test
+    @DisplayName("Review Điểm 12: POST /api/listings/{id}/views qua filter CSRF/Origin thật + đồng thời ON CONFLICT + qua nửa đêm VN")
+    void viewEndpointWithRealFiltersAndPostgresDeduplication() throws Exception {
+        UUID owner = account("view-owner");
+        UUID reviewer = account("view-rev");
+        UUID listingId = UUID.randomUUID();
+        insertListing(listingId, UUID.randomUUID(), owner, reviewer, "GOIY-VIEW-" + UUID.randomUUID(),
+                new BigDecimal("1500000000"), T0);
+
+        var user = session(VaiTroTaiKhoan.NGUOI_DUNG);
+        var kdv = session(VaiTroTaiKhoan.KIEM_DUYET_VIEN);
+        String anonCsrf = sessionLifecyclePort.issueAnonymousCsrfToken();
+
+        // 1. Khách -> 401
+        mockMvc.perform(post("/api/listings/{listingId}/views", listingId)
+                        .header(HttpHeaders.ORIGIN, ORIGIN)
+                        .header(AuthSessionCookieConfig.CSRF_HEADER_NAME, anonCsrf)
+                        .cookie(new Cookie(cookieConfig.getCsrfCookieName(), anonCsrf)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.maLoi").value("CHUA_DANG_NHAP"));
+
+        // 2. KDV -> 403
+        String kdvCsrf = sessionLifecyclePort.issueSessionCsrfToken(kdv.rawCookie());
+        mockMvc.perform(post("/api/listings/{listingId}/views", listingId)
+                        .header(HttpHeaders.ORIGIN, ORIGIN)
+                        .header(AuthSessionCookieConfig.CSRF_HEADER_NAME, kdvCsrf)
+                        .cookie(new Cookie(cookieConfig.getSessionCookieName(), kdv.rawCookie()),
+                                new Cookie(cookieConfig.getCsrfCookieName(), kdvCsrf)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.maLoi").value("KHONG_DU_QUYEN"));
+
+        // 3. Tin không tồn tại -> 404 KHONG_TIM_THAY
+        String userCsrf = sessionLifecyclePort.issueSessionCsrfToken(user.rawCookie());
+        mockMvc.perform(post("/api/listings/{listingId}/views", UUID.randomUUID())
+                        .header(HttpHeaders.ORIGIN, ORIGIN)
+                        .header(AuthSessionCookieConfig.CSRF_HEADER_NAME, userCsrf)
+                        .cookie(new Cookie(cookieConfig.getSessionCookieName(), user.rawCookie()),
+                                new Cookie(cookieConfig.getCsrfCookieName(), userCsrf)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.maLoi").value("KHONG_TIM_THAY"));
+
+        // 4. Hai request đồng thời cùng tài khoản/tin/ngày VN -> chỉ tạo 1 dòng
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            CountDownLatch ready = new CountDownLatch(2);
+            CountDownLatch start = new CountDownLatch(1);
+            var f1 = pool.submit(() -> {
+                ready.countDown();
+                start.await(5, TimeUnit.SECONDS);
+                return mockMvc.perform(post("/api/listings/{listingId}/views", listingId)
+                                .header(HttpHeaders.ORIGIN, ORIGIN)
+                                .header(AuthSessionCookieConfig.CSRF_HEADER_NAME, userCsrf)
+                                .cookie(new Cookie(cookieConfig.getSessionCookieName(), user.rawCookie()),
+                                        new Cookie(cookieConfig.getCsrfCookieName(), userCsrf)))
+                        .andExpect(status().isOk())
+                        .andReturn();
+            });
+            var f2 = pool.submit(() -> {
+                ready.countDown();
+                start.await(5, TimeUnit.SECONDS);
+                return mockMvc.perform(post("/api/listings/{listingId}/views", listingId)
+                                .header(HttpHeaders.ORIGIN, ORIGIN)
+                                .header(AuthSessionCookieConfig.CSRF_HEADER_NAME, userCsrf)
+                                .cookie(new Cookie(cookieConfig.getSessionCookieName(), user.rawCookie()),
+                                        new Cookie(cookieConfig.getCsrfCookieName(), userCsrf)))
+                        .andExpect(status().isOk())
+                        .andReturn();
+            });
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            f1.get(10, TimeUnit.SECONDS);
+            f2.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(lichSuXemRepository.findByTaiKhoanId(user.taiKhoan().getId())).hasSize(1);
+
+        // 5. Hai lượt qua nửa đêm giờ VN (23:59:59 VN vs 00:00:01 hôm sau VN) -> 2 dòng
+        UUID midnightUser = account("midnight-user");
+        lichSuXemRepository.save(LichSuXem.taoMoi(midnightUser, listingId, Instant.parse("2026-11-24T16:59:59Z")));
+        lichSuXemRepository.save(LichSuXem.taoMoi(midnightUser, listingId, Instant.parse("2026-11-24T17:00:01Z")));
+        assertThat(lichSuXemRepository.findByTaiKhoanId(midnightUser)).hasSize(2);
+    }
+
+    private UUID account(String prefix) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO se214.tai_khoan (id, supabase_auth_user_id, email, vai_tro, trang_thai, email_da_xac_minh)
+                VALUES (?, ?, ?, 'nguoi_dung', 'hoat_dong', true)
+                """, id, UUID.randomUUID(), prefix + "+" + id + "@example.test");
+        return id;
+    }
+
+    private void insertListing(UUID listingId, UUID versionId, UUID owner, UUID reviewer,
+            String khuVuc, BigDecimal price, Instant posted) {
+        jdbc.update("""
+                INSERT INTO se214.tin_bat_dong_san
+                    (id, chu_id, trang_thai, ngay_dang, phien_ban_hien_tai_id, phien_ban_da_duyet_id)
+                VALUES (?, ?, 'da_duyet', ?, ?, ?)
+                """, listingId, owner, Timestamp.from(posted), versionId, versionId);
+        jdbc.update("""
+                INSERT INTO se214.phien_ban_tin
+                    (id,tin_id,so_phien_ban,tieu_de,mo_ta,loai_giao_dich,loai_bds,gia_goc,don_vi_gia,
+                     dien_tich_m2,dia_chi,khu_vuc,vi_do,kinh_do,ket_qua_so_bo,ket_qua_kiem_duyet,
+                     nguoi_duyet_id,thoi_diem_quyet_dinh)
+                VALUES (?, ?, 1, 'Tin test', 'Mô tả test', 'ban', 'can_ho', ?, 'vnd_tong',
+                        50, 'Địa chỉ', ?, 10.7, 106.7, 'hop_le', 'da_duyet', ?, ?)
+                """, versionId, listingId, price, khuVuc, reviewer, Timestamp.from(posted));
+    }
+
+    private SessionFixture session(VaiTroTaiKhoan role) {
+        UUID id = UUID.randomUUID();
+        TaiKhoan tk = TaiKhoan.khoiPhucTuLuuTru(
+                id, UUID.randomUUID(), role.name().toLowerCase() + "+" + id + "@example.test",
+                "Test", "0901234567", role, TrangThaiTaiKhoan.HOAT_DONG, true, 0L, "san_sang", T0, T0, T0);
+        taiKhoanRepository.save(tk);
+        String rawCookie = sessionLifecyclePort.generateRawSessionCookie();
+        phienXacThucRepository.save(PhienXacThuc.taoPhienMoi(
+                UUID.randomUUID(), id, sessionLifecyclePort.hashSessionCookie(rawCookie),
+                0L, T0, UUID.randomUUID(),
+                "acc".getBytes(StandardCharsets.UTF_8), "ref".getBytes(StandardCharsets.UTF_8),
+                T0.plusSeconds(3600), "v1"));
+        return new SessionFixture(tk, rawCookie);
+    }
+
+    private record SessionFixture(TaiKhoan taiKhoan, String rawCookie) {}
+}

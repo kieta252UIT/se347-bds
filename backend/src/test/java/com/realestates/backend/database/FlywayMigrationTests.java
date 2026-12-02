@@ -3,10 +3,19 @@ package com.realestates.backend.database;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.realestates.backend.recommendation.domain.DiemGoiY;
+import com.realestates.backend.recommendation.domain.LichSuXem;
+import com.realestates.backend.recommendation.infrastructure.PostgreSqlDiemGoiYRepository;
+import com.realestates.backend.recommendation.infrastructure.PostgreSqlJobLeaseRepository;
+import com.realestates.backend.recommendation.infrastructure.PostgreSqlLichSuXemRepository;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
@@ -14,6 +23,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
 /** Kiểm migration và bất biến SQL trên PostgreSQL thật, không thay test API/provider. */
 class FlywayMigrationTests {
@@ -357,6 +368,64 @@ class FlywayMigrationTests {
         UUID walletId = UUID.randomUUID();
         execute("INSERT INTO se214.vi_dien_tu(id,tai_khoan_id,so_du_vnd) VALUES ('" + walletId + "','" + owner + "',500000)");
         reject("23514", "UPDATE se214.vi_dien_tu SET so_du_vnd=-1 WHERE id='" + walletId + "'");
+    }
+
+    @Test
+    void runtimeRoleCanWriteRecommendationTables() throws Exception {
+        ensureRuntimeRole();
+        applyRuntimeGrants();
+        UUID owner = createAccount();
+        Listing listing = createListing(owner);
+        execute("UPDATE se214.tin_bat_dong_san SET trang_thai='da_duyet', phien_ban_da_duyet_id='"
+                + listing.version() + "' WHERE id='" + listing.id() + "'");
+        Instant now = Instant.parse("2026-11-24T10:00:00Z");
+        String jobName = "runtime-rec-smoke-" + UUID.randomUUID();
+
+        try (var connection = db.connect()) {
+            JdbcTemplate runtimeJdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+            PostgreSqlLichSuXemRepository lichSuRepo = new PostgreSqlLichSuXemRepository(runtimeJdbc);
+            PostgreSqlDiemGoiYRepository diemRepo = new PostgreSqlDiemGoiYRepository(runtimeJdbc);
+            PostgreSqlJobLeaseRepository leaseRepo = new PostgreSqlJobLeaseRepository(runtimeJdbc);
+
+            runtimeJdbc.execute("SET ROLE se214_runtime");
+            try {
+                assertThat(lichSuRepo.saveIfTinCongKhai(new LichSuXem(UUID.randomUUID(), owner, listing.id(), now)))
+                        .isTrue();
+                diemRepo.danhDauCanTinhLai(owner, now);
+                diemRepo.saveAll(List.of(new DiemGoiY(owner, listing.id(), new BigDecimal("75"), now)));
+                String token = leaseRepo.acquireLeaseToken(jobName, "runtime-smoke", Duration.ofMinutes(2), now)
+                        .orElseThrow();
+                assertThat(leaseRepo.updateLastProcessedAtWithToken(jobName, token, now)).isTrue();
+            } finally {
+                runtimeJdbc.execute("RESET ROLE");
+            }
+        }
+
+        assertThat(count("SELECT count(*) FROM se214.lich_su_xem WHERE tai_khoan_id='" + owner + "'")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.goi_y_tai_khoan_can_tinh WHERE tai_khoan_id='" + owner + "'")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.diem_goi_y WHERE tai_khoan_id='" + owner + "'")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.job_lease WHERE job_name='" + jobName
+                + "' AND last_processed_at IS NOT NULL")).isEqualTo(1);
+    }
+
+    private void ensureRuntimeRole() throws SQLException {
+        boolean exists;
+        try (var connection = db.connect(); var statement = connection.createStatement();
+             var result = statement.executeQuery("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='se214_runtime')")) {
+            result.next();
+            exists = result.getBoolean(1);
+        }
+        if (!exists) {
+            execute("CREATE ROLE se214_runtime NOLOGIN");
+        }
+    }
+
+    private void applyRuntimeGrants() throws Exception {
+        Path script = Path.of("scripts/database/cap-quyen-runtime.sql");
+        String sql = Files.readString(script).lines()
+                .filter(line -> !line.trim().startsWith("\\"))
+                .collect(java.util.stream.Collectors.joining("\n"));
+        execute(sql);
     }
 
     private String temporaryLocation() {

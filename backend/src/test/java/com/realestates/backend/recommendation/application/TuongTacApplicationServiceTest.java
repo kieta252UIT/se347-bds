@@ -47,8 +47,8 @@ class TuongTacApplicationServiceTest {
     @BeforeEach
     void setUp() {
         permissionService = mock(CurrentPermissionAndCsrfService.class);
-        lichSuXemRepository = new InMemoryLichSuXemRepository();
         kiemTraTinPort = mock(KiemTraTinChoGoiYPort.class);
+        lichSuXemRepository = new InMemoryLichSuXemRepository(kiemTraTinPort);
 
         userId = UUID.randomUUID();
         principalUser = new PrincipalPhienHienTai(
@@ -74,11 +74,23 @@ class TuongTacApplicationServiceTest {
         );
     }
 
+    private void stubUserTx(String cookie) {
+        when(permissionService.thucThiGhiNhieuTaiKhoanCoKiemLaiQuyenTrongTransaction(
+                eq(cookie), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), any(), any(), any(), any(), any(), any()))
+                .thenAnswer(inv -> {
+                    @SuppressWarnings("unchecked")
+                    java.util.function.BiFunction<PrincipalPhienHienTai, java.util.Map<UUID, com.realestates.backend.auth.domain.TaiKhoan>, Boolean> fn =
+                            inv.getArgument(7);
+                    return fn.apply(principalUser, java.util.Map.of());
+                });
+    }
+
     @Test
     @DisplayName("Quyền Khách: Chưa đăng nhập khi xem tin -> ném UnauthenticatedSessionException (401)")
     void testGhiNhanLuotXem_KhachChuaDangNhap_Nem401() {
         UUID tinId = UUID.randomUUID();
-        when(permissionService.kiemTraQuyenThaoTac(isNull(), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
+        when(permissionService.thucThiGhiNhieuTaiKhoanCoKiemLaiQuyenTrongTransaction(
+                isNull(), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new UnauthenticatedSessionException());
 
         TuongTacApplicationService service = createService(now);
@@ -94,7 +106,8 @@ class TuongTacApplicationServiceTest {
     @DisplayName("Quyền KDV: Phiên Kiểm duyệt viên không được ghi lịch sử xem -> ném InsufficientPermissionException (403)")
     void testGhiNhanLuotXem_KiemDuyetVien_Nem403() {
         UUID tinId = UUID.randomUUID();
-        when(permissionService.kiemTraQuyenThaoTac(eq("kdv-cookie"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
+        when(permissionService.thucThiGhiNhieuTaiKhoanCoKiemLaiQuyenTrongTransaction(
+                eq("kdv-cookie"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new InsufficientPermissionException("Vai trò kiem_duyet_vien không được phép thực hiện thao tác GHI_NHAN_LUOT_XEM_TIN."));
 
         TuongTacApplicationService service = createService(now);
@@ -110,7 +123,8 @@ class TuongTacApplicationServiceTest {
     @DisplayName("Quyền QTV: Phiên Quản trị viên không được ghi lịch sử xem -> ném InsufficientPermissionException (403)")
     void testGhiNhanLuotXem_QuanTriVien_Nem403() {
         UUID tinId = UUID.randomUUID();
-        when(permissionService.kiemTraQuyenThaoTac(eq("qtv-cookie"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
+        when(permissionService.thucThiGhiNhieuTaiKhoanCoKiemLaiQuyenTrongTransaction(
+                eq("qtv-cookie"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new InsufficientPermissionException("Vai trò quan_tri_vien không được phép thực hiện thao tác GHI_NHAN_LUOT_XEM_TIN."));
 
         TuongTacApplicationService service = createService(now);
@@ -126,8 +140,7 @@ class TuongTacApplicationServiceTest {
     @DisplayName("Quyền Người dùng: Người dùng hợp lệ xem tin công khai -> ghi nhận thành công vào CSDL (200)")
     void testGhiNhanLuotXem_NguoiDung_ThanhCong() {
         UUID tinId = UUID.randomUUID();
-        when(permissionService.kiemTraQuyenThaoTac(eq("user-cookie"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
-                .thenReturn(principalUser);
+        stubUserTx("user-cookie");
         when(kiemTraTinPort.kiemTraTinHopLeCongKhai(tinId, now)).thenReturn(true);
 
         TuongTacApplicationService service = createService(now);
@@ -145,8 +158,7 @@ class TuongTacApplicationServiceTest {
     @DisplayName("BR-01: Tin không công khai hoặc không tồn tại -> ném ListingNotFoundException (404)")
     void testGhiNhanLuotXem_TinKhongCongKhai_Nem404() {
         UUID tinId = UUID.randomUUID();
-        when(permissionService.kiemTraQuyenThaoTac(eq("user-cookie"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
-                .thenReturn(principalUser);
+        stubUserTx("user-cookie");
         when(kiemTraTinPort.kiemTraTinHopLeCongKhai(tinId, now)).thenReturn(false);
 
         TuongTacApplicationService service = createService(now);
@@ -162,8 +174,7 @@ class TuongTacApplicationServiceTest {
     @DisplayName("TS2-09: Cùng tài khoản xem cùng tin nhiều lần trong 1 ngày theo giờ VN -> chỉ ghi 1 dòng")
     void testTS209_CungTaiKhoanXemCungTinNhieuLanTrongNgay_ChiGhiMotDong() {
         UUID tinId = UUID.randomUUID();
-        when(permissionService.kiemTraQuyenThaoTac(eq("user-cookie"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
-                .thenReturn(principalUser);
+        stubUserTx("user-cookie");
         when(kiemTraTinPort.kiemTraTinHopLeCongKhai(eq(tinId), any())).thenReturn(true);
 
         // 3 thời điểm trong cùng ngày 2026-11-24 theo giờ Việt Nam (UTC+7):
@@ -188,8 +199,7 @@ class TuongTacApplicationServiceTest {
     @DisplayName("TS2-09: Hai lượt xem qua nửa đêm theo giờ VN (23:59:50 vs 00:00:10) -> ghi nhận 2 dòng")
     void testTS209_HaiLuotQuaNuaDemTheoGioVN_GhiHaiDong() {
         UUID tinId = UUID.randomUUID();
-        when(permissionService.kiemTraQuyenThaoTac(eq("user-cookie"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
-                .thenReturn(principalUser);
+        stubUserTx("user-cookie");
         when(kiemTraTinPort.kiemTraTinHopLeCongKhai(eq(tinId), any())).thenReturn(true);
 
         // Lượt 1: 23:59:50 ngày 24/11/2026 giờ VN = 16:59:50 UTC ngày 24/11/2026
@@ -210,8 +220,7 @@ class TuongTacApplicationServiceTest {
     @DisplayName("TS2-09: Hai hoặc nhiều request đồng thời cùng tài khoản, cùng tin -> chỉ ghi 1 dòng")
     void testTS209_NhieuRequestDongThoi_ChiGhiMotDong() throws Exception {
         UUID tinId = UUID.randomUUID();
-        when(permissionService.kiemTraQuyenThaoTac(eq("user-cookie"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN), isNull(), isNull()))
-                .thenReturn(principalUser);
+        stubUserTx("user-cookie");
         when(kiemTraTinPort.kiemTraTinHopLeCongKhai(eq(tinId), any())).thenReturn(true);
 
         TuongTacApplicationService service = createService(now);
