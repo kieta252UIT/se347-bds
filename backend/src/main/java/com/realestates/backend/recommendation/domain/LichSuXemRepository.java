@@ -1,16 +1,27 @@
 package com.realestates.backend.recommendation.domain;
 
+import com.realestates.backend.auth.domain.TaiKhoan;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface LichSuXemRepository {
 
     void save(LichSuXem lichSu);
 
+    default Optional<UUID> findChuTinId(UUID tinId) {
+        return Optional.empty();
+    }
+
     default boolean saveIfTinCongKhai(LichSuXem lichSu) {
         save(lichSu);
         return true;
+    }
+
+    default boolean saveIfTinCongKhai(LichSuXem lichSu, Map<UUID, TaiKhoan> lockedAccounts) {
+        return saveIfTinCongKhai(lichSu);
     }
 
     List<LichSuXem> findByTaiKhoanId(UUID taiKhoanId);
@@ -20,4 +31,16 @@ public interface LichSuXemRepository {
      * (phục vụ quét cửa sổ 5 phút của job nền theo AC-03.2 & Q28).
      */
     List<UUID> findTaiKhoanCoTuongTacTrongKhoang(Instant tuThoiDiem, Instant denThoiDiem);
+
+    final class ChuTinChuaDuocKhoaException extends RuntimeException {
+        private final UUID chuTinId;
+
+        public ChuTinChuaDuocKhoaException(UUID chuTinId) {
+            this.chuTinId = chuTinId;
+        }
+
+        public UUID getChuTinId() {
+            return chuTinId;
+        }
+    }
 }

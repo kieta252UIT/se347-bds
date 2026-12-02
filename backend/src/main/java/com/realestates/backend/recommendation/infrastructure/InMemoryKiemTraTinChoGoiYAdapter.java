@@ -130,6 +130,14 @@ public class InMemoryKiemTraTinChoGoiYAdapter implements KiemTraTinChoGoiYPort {
         danhSachTin.clear();
     }
 
+    public boolean coTinCongKhaiHopLeBR01(UUID tinId) {
+        if (tinId == null) {
+            return false;
+        }
+        return danhSachTin.stream()
+                .anyMatch(t -> t.tinId().equals(tinId) && t.hopLeCongKhaiBR01());
+    }
+
     @Override
     public List<ThongTinTinGoiY> layDanhSachTinCongKhaiHopLe(TieuChiGoiY tieuChi, Instant now) {
         return danhSachTin.stream()

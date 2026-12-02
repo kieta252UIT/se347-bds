@@ -2,15 +2,15 @@ package com.realestates.backend.recommendation.application;
 
 import com.realestates.backend.auth.application.CurrentPermissionAndCsrfService;
 import com.realestates.backend.auth.domain.ThaoTacNghiepVu;
+import com.realestates.backend.listing.exception.ListingNotFoundException;
 import com.realestates.backend.recommendation.domain.LichSuXem;
 import com.realestates.backend.recommendation.domain.LichSuXemRepository;
+import com.realestates.backend.recommendation.domain.LichSuXemRepository.ChuTinChuaDuocKhoaException;
 import java.time.Clock;
-import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.Map;
-import org.springframework.http.HttpStatus;
-import org.springframework.web.server.ResponseStatusException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -45,19 +45,34 @@ public class TuongTacApplicationService {
      */
     public boolean ghiNhanTuongTac(String rawSessionCookie, UUID tinId) {
         Objects.requireNonNull(tinId, "tinId không được null");
-        return permissionAndCsrfService.thucThiGhiCoKiemLaiQuyenTrongTransaction(
-                rawSessionCookie,
-                ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN,
-                () -> null,
-                tinId,
-                Map.of(),
-                principal -> {
-                    LichSuXem lichSu = LichSuXem.taoMoi(principal.getTaiKhoanId(), tinId, clock.instant());
-                    if (!lichSuXemRepository.saveIfTinCongKhai(lichSu)) {
-                        throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-                    }
-                    return true;
+        List<UUID> taiKhoanLienQuanIds = lichSuXemRepository.findChuTinId(tinId)
+                .map(List::of)
+                .orElseGet(List::of);
+
+        for (boolean daThuLai = false; ; daThuLai = true) {
+            try {
+                return permissionAndCsrfService.thucThiGhiNhieuTaiKhoanCoKiemLaiQuyenTrongTransaction(
+                        rawSessionCookie,
+                        ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN,
+                        taiKhoanLienQuanIds,
+                        () -> null,
+                        tinId,
+                        null,
+                        Map.of(),
+                        (principal, lockedAccounts) -> {
+                            LichSuXem lichSu = LichSuXem.taoMoi(principal.getTaiKhoanId(), tinId, clock.instant());
+                            if (!lichSuXemRepository.saveIfTinCongKhai(lichSu, lockedAccounts)) {
+                                throw new ListingNotFoundException();
+                            }
+                            return true;
+                        }
+                );
+            } catch (ChuTinChuaDuocKhoaException ex) {
+                if (daThuLai) {
+                    throw new ListingNotFoundException();
                 }
-        );
+                taiKhoanLienQuanIds = List.of(ex.getChuTinId());
+            }
+        }
     }
 }

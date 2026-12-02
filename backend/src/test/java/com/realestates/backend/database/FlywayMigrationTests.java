@@ -3,19 +3,28 @@ package com.realestates.backend.database;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.realestates.backend.recommendation.domain.DiemGoiY;
+import com.realestates.backend.recommendation.domain.LichSuXem;
+import com.realestates.backend.recommendation.infrastructure.PostgreSqlDiemGoiYRepository;
+import com.realestates.backend.recommendation.infrastructure.PostgreSqlJobLeaseRepository;
+import com.realestates.backend.recommendation.infrastructure.PostgreSqlLichSuXemRepository;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
 /** Kiểm migration và bất biến SQL trên PostgreSQL thật, không thay test API/provider. */
 class FlywayMigrationTests {
@@ -66,14 +75,20 @@ class FlywayMigrationTests {
                 .isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='5' AND success"))
                 .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='6' AND success"))
+                .isEqualTo(1);
         assertThat(count("""
                 SELECT count(*) FROM (VALUES
                     (has_table_privilege('se214_runtime','se214.lich_su_xem','INSERT')),
                     (has_table_privilege('se214_runtime','se214.diem_goi_y','SELECT')),
                     (has_table_privilege('se214_runtime','se214.diem_goi_y','INSERT')),
-                    (has_table_privilege('se214_runtime','se214.job_lease','UPDATE'))
+                    (has_table_privilege('se214_runtime','se214.job_lease','UPDATE')),
+                    (has_table_privilege('se214_runtime','se214.vi_dien_tu','UPDATE')),
+                    (has_table_privilege('se214_runtime','se214.bao_cao_vi_pham','INSERT')),
+                    (has_table_privilege('se214_runtime','se214.goi_day_tin','INSERT')),
+                    (has_table_privilege('se214_runtime','se214.anh_bang_chung','INSERT'))
                 ) AS runtime_grants(ok) WHERE ok
-                """)).isEqualTo(4);
+                """)).isEqualTo(8);
         assertThat(db.flyway().validateWithResult().validationSuccessful).isTrue();
     }
 
@@ -81,28 +96,56 @@ class FlywayMigrationTests {
     void runtimeRoleCanWriteViewAcquireLeaseAndUpdateRecommendationScore() throws Exception {
         UUID owner = createAccount();
         Listing listing = createListing(owner);
+        execute("UPDATE se214.tin_bat_dong_san SET trang_thai='da_duyet', phien_ban_da_duyet_id='"
+                + listing.version() + "' WHERE id='" + listing.id() + "'");
         String jobName = "runtime-smoke-" + UUID.randomUUID();
-        String leaseToken = UUID.randomUUID().toString();
-        UUID viewId = UUID.randomUUID();
+        Instant now = Instant.now();
 
-        try (var connection = db.connect(); var statement = connection.createStatement()) {
-            statement.execute("SET ROLE se214_runtime");
-            statement.execute("INSERT INTO se214.lich_su_xem(id,tai_khoan_id,tin_id) VALUES ('"
-                    + viewId + "','" + owner + "','" + listing.id() + "')");
-            statement.execute("INSERT INTO se214.job_lease(job_name,instance_id,lease_until,lease_token) VALUES ('"
-                    + jobName + "','runtime-smoke','infinity','" + leaseToken + "')");
-            statement.execute("UPDATE se214.job_lease SET last_processed_at=CURRENT_TIMESTAMP "
-                    + "WHERE job_name='" + jobName + "' AND lease_token='" + leaseToken + "'");
-            statement.execute("INSERT INTO se214.diem_goi_y(tai_khoan_id,tin_id,diem) VALUES ('"
-                    + owner + "','" + listing.id() + "',75)");
-            statement.execute("RESET ROLE");
+        try (var connection = db.connect()) {
+            JdbcTemplate runtimeJdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+            PostgreSqlLichSuXemRepository lichSuRepo = new PostgreSqlLichSuXemRepository(runtimeJdbc);
+            PostgreSqlJobLeaseRepository leaseRepo = new PostgreSqlJobLeaseRepository(runtimeJdbc);
+            PostgreSqlDiemGoiYRepository diemRepo = new PostgreSqlDiemGoiYRepository(runtimeJdbc);
+
+            runtimeJdbc.execute("SET ROLE se214_runtime");
+            try {
+                assertThat(lichSuRepo.saveIfTinCongKhai(new LichSuXem(UUID.randomUUID(), owner, listing.id(), now)))
+                        .isTrue();
+                String token = leaseRepo.acquireLeaseToken(jobName, "runtime-smoke", Duration.ofMinutes(2), now)
+                        .orElseThrow();
+                assertThat(leaseRepo.updateLastProcessedAtWithToken(jobName, token, now)).isTrue();
+                diemRepo.saveAll(List.of(new DiemGoiY(owner, listing.id(), new BigDecimal("75"), now)));
+
+                // Kiểm tra không mất quyền của các module cũ trên main (ví, gói đẩy tin, báo cáo, ảnh bằng chứng)
+                UUID goiId = UUID.randomUUID();
+                UUID baoCaoId = UUID.randomUUID();
+                UUID anhBangChungId = UUID.randomUUID();
+                runtimeJdbc.update(
+                        "INSERT INTO se214.vi_dien_tu (tai_khoan_id, so_du_vnd) VALUES (?, 100000)",
+                        owner);
+                runtimeJdbc.update(
+                        "UPDATE se214.vi_dien_tu SET so_du_vnd = 50000 WHERE tai_khoan_id = ?",
+                        owner);
+                runtimeJdbc.update(
+                        "INSERT INTO se214.goi_day_tin (id, ma_goi, ten_goi, gia_vnd, thoi_han_ngay) VALUES (?, ?, 'Goi test', 10000, 7)",
+                        goiId, "GOI-" + goiId);
+                runtimeJdbc.update(
+                        "INSERT INTO se214.bao_cao_vi_pham (id, tin_id, nguoi_gui_id, ly_do, mo_ta) VALUES (?, ?, ?, 'lua_dao', 'Mô tả test')",
+                        baoCaoId, listing.id(), owner);
+                runtimeJdbc.update(
+                        "INSERT INTO se214.anh_bang_chung (id, nguoi_tai_id, khoa_tep_goc, khoa_anh_hien_thi, mime_type, kich_thuoc_byte) VALUES (?, ?, 'k1', 'k2', 'image/png', 100)",
+                        anhBangChungId, owner);
+            } finally {
+                runtimeJdbc.execute("RESET ROLE");
+            }
         }
 
-        assertThat(count("SELECT count(*) FROM se214.lich_su_xem WHERE id='" + viewId + "'" )).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.lich_su_xem WHERE tai_khoan_id='" + owner + "'")).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.job_lease WHERE job_name='" + jobName
                 + "' AND last_processed_at IS NOT NULL")).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.diem_goi_y WHERE tai_khoan_id='" + owner
                 + "' AND tin_id='" + listing.id() + "' AND diem=75")).isEqualTo(1);
+        assertThat(count("SELECT so_du_vnd FROM se214.vi_dien_tu WHERE tai_khoan_id='" + owner + "'")).isEqualTo(50000);
     }
 
     @Test
@@ -242,6 +285,7 @@ class FlywayMigrationTests {
         copyMigrationIfExists("V3__bao_cao_vi_pham_yeu_cau_khoa_va_quan_tri.sql");
         copyMigrationIfExists("V4__vi_dien_tu_so_giao_dich_va_lan_mua_goi.sql");
         copyMigrationIfExists("V5__them_fencing_token_cho_job_lease.sql");
+        copyMigrationIfExists("V6__them_last_processed_at_cho_job_lease.sql");
         return "filesystem:" + temporaryMigrations.toAbsolutePath().toString().replace('\\', '/');
     }
 
@@ -261,16 +305,11 @@ class FlywayMigrationTests {
 
     private void applyRuntimeGrants() throws Exception {
         Path script = Path.of("scripts/database/cap-quyen-runtime.sql");
-        String sql = Files.readString(script);
-        Matcher grants = Pattern.compile("(?is)\\bGRANT\\b.*?\\bTO\\s+se214_runtime\\s*;").matcher(sql);
+        String sql = Files.readString(script).lines()
+                .filter(line -> !line.trim().startsWith("\\"))
+                .collect(java.util.stream.Collectors.joining("\n"));
         try (var connection = db.connect(); var statement = connection.createStatement()) {
-            statement.execute("GRANT USAGE ON SCHEMA se214 TO se214_runtime");
-            int count = 0;
-            while (grants.find()) {
-                statement.execute(grants.group());
-                count++;
-            }
-            assertThat(count).isGreaterThan(0);
+            statement.execute(sql);
         }
     }
 

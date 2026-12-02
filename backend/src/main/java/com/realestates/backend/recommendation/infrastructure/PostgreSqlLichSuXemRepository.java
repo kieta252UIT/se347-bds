@@ -1,11 +1,16 @@
 package com.realestates.backend.recommendation.infrastructure;
 
+import com.realestates.backend.auth.domain.MaTranQuyenSprint2;
+import com.realestates.backend.auth.domain.TaiKhoan;
+import com.realestates.backend.auth.domain.TrangThaiTaiKhoan;
 import com.realestates.backend.recommendation.domain.LichSuXem;
 import com.realestates.backend.recommendation.domain.LichSuXemRepository;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -51,20 +56,96 @@ public class PostgreSqlLichSuXemRepository implements LichSuXemRepository {
     }
 
     @Override
+    public Optional<UUID> findChuTinId(UUID tinId) {
+        if (tinId == null) {
+            return Optional.empty();
+        }
+        List<UUID> owners = jdbcTemplate.query(
+                "SELECT chu_id FROM se214.tin_bat_dong_san WHERE id = ?",
+                (rs, rowNum) -> rs.getObject(1, UUID.class),
+                tinId
+        );
+        return owners.isEmpty() ? Optional.empty() : Optional.ofNullable(owners.getFirst());
+    }
+
+    @Override
     @Transactional
     public boolean saveIfTinCongKhai(LichSuXem lichSu) {
-        if (lichSu == null) return false;
+        if (lichSu == null || lichSu.tinId() == null) {
+            return false;
+        }
+        Optional<UUID> chuTinIdOpt = findChuTinId(lichSu.tinId());
+        if (chuTinIdOpt.isEmpty()) {
+            return false;
+        }
+        UUID chuTinId = chuTinIdOpt.get();
+        // Khóa tài khoản người xem và chủ tin theo thứ tự UUID trước khi khóa tin
+        List<UUID> orderedAccountIds = MaTranQuyenSprint2.sapXepThuTuKhoaUuid(
+                List.of(lichSu.taiKhoanId(), chuTinId)
+        );
+        String chuTrangThai = null;
+        for (UUID accountId : orderedAccountIds) {
+            List<String> states = jdbcTemplate.query(
+                    "SELECT trang_thai FROM se214.tai_khoan WHERE id = ? FOR UPDATE",
+                    (rs, rowNum) -> rs.getString(1),
+                    accountId
+            );
+            if (accountId.equals(chuTinId) && !states.isEmpty()) {
+                chuTrangThai = states.getFirst();
+            }
+        }
+        if (!"hoat_dong".equals(chuTrangThai)) {
+            return false;
+        }
         List<UUID> tinHopLe = jdbcTemplate.query("""
-                SELECT t.id
-                FROM se214.tin_bat_dong_san t
-                JOIN se214.tai_khoan tk ON tk.id = t.chu_id
-                WHERE t.id = ? AND t.trang_thai = 'da_duyet' AND tk.trang_thai = 'hoat_dong'
-                FOR UPDATE OF t, tk
-                """, (rs, rowNum) -> rs.getObject(1, UUID.class), lichSu.tinId());
-        if (tinHopLe.isEmpty()) return false;
+                SELECT id FROM se214.tin_bat_dong_san
+                WHERE id = ? AND chu_id = ? AND trang_thai = 'da_duyet'
+                FOR UPDATE
+                """, (rs, rowNum) -> rs.getObject(1, UUID.class), lichSu.tinId(), chuTinId);
+        if (tinHopLe.isEmpty()) {
+            return false;
+        }
         save(lichSu);
         return true;
     }
+
+    @Override
+    @Transactional
+    public boolean saveIfTinCongKhai(LichSuXem lichSu, Map<UUID, TaiKhoan> lockedAccounts) {
+        if (lichSu == null || lichSu.tinId() == null) {
+            return false;
+        }
+        if (lockedAccounts == null) {
+            return saveIfTinCongKhai(lichSu);
+        }
+        List<TinTrangThai> rows = jdbcTemplate.query("""
+                SELECT chu_id, trang_thai
+                FROM se214.tin_bat_dong_san
+                WHERE id = ?
+                FOR UPDATE
+                """, (rs, rowNum) -> new TinTrangThai(
+                rs.getObject("chu_id", UUID.class),
+                rs.getString("trang_thai")
+        ), lichSu.tinId());
+        if (rows.isEmpty()) {
+            return false;
+        }
+        TinTrangThai tin = rows.getFirst();
+        if (!"da_duyet".equals(tin.trangThai())) {
+            return false;
+        }
+        TaiKhoan chuTin = lockedAccounts.get(tin.chuId());
+        if (chuTin == null) {
+            throw new ChuTinChuaDuocKhoaException(tin.chuId());
+        }
+        if (chuTin.getTrangThai() != TrangThaiTaiKhoan.HOAT_DONG) {
+            return false;
+        }
+        save(lichSu);
+        return true;
+    }
+
+    private record TinTrangThai(UUID chuId, String trangThai) {}
 
     @Override
     public List<LichSuXem> findByTaiKhoanId(UUID taiKhoanId) {

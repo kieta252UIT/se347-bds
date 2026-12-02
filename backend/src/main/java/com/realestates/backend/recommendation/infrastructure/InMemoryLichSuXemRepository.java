@@ -3,10 +3,10 @@ package com.realestates.backend.recommendation.infrastructure;
 import com.realestates.backend.recommendation.domain.LichSuXem;
 import com.realestates.backend.recommendation.domain.LichSuXemRepository;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
 
@@ -15,12 +15,38 @@ import org.springframework.stereotype.Repository;
 public class InMemoryLichSuXemRepository implements LichSuXemRepository {
 
     private final CopyOnWriteArrayList<LichSuXem> store = new CopyOnWriteArrayList<>();
+    private final KiemTraTinChoGoiYPort kiemTraTinPort;
+
+    public InMemoryLichSuXemRepository() {
+        this(null);
+    }
+
+    @Autowired
+    public InMemoryLichSuXemRepository(@Autowired(required = false) KiemTraTinChoGoiYPort kiemTraTinPort) {
+        this.kiemTraTinPort = kiemTraTinPort;
+    }
 
     @Override
     public void save(LichSuXem lichSu) {
         if (lichSu != null) {
             store.add(lichSu);
         }
+    }
+
+    @Override
+    public boolean saveIfTinCongKhai(LichSuXem lichSu) {
+        if (lichSu == null || lichSu.tinId() == null || kiemTraTinPort == null) {
+            return false;
+        }
+        boolean hopLe = kiemTraTinPort instanceof InMemoryKiemTraTinChoGoiYAdapter adapter
+                ? adapter.coTinCongKhaiHopLeBR01(lichSu.tinId())
+                : kiemTraTinPort.layDanhSachTinCongKhaiHopLe(null, lichSu.thoiDiemXem()).stream()
+                        .anyMatch(t -> t.tinId().equals(lichSu.tinId()) && t.hopLeCongKhaiBR01());
+        if (!hopLe) {
+            return false;
+        }
+        save(lichSu);
+        return true;
     }
 
     @Override
