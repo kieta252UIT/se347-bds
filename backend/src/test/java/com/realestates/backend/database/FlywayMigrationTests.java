@@ -185,15 +185,15 @@ class FlywayMigrationTests {
         String location = "filesystem:" + temporaryMigrations.toAbsolutePath().toString().replace('\\', '/');
         assertThat(db.flyway(location).migrate().migrationsExecuted).isEqualTo(5);
 
-        execute("INSERT INTO se214.job_lease(job_name, locked_by, lease_until, fencing_token) "
-                + "VALUES ('tinh_diem_goi_y', 'worker-cu', CURRENT_TIMESTAMP, 5)");
+        execute("INSERT INTO se214.job_lease(job_name, instance_id, lease_until, lease_token) "
+                + "VALUES ('tinh_diem_goi_y', 'worker-cu', CURRENT_TIMESTAMP, 'token-cu')");
 
         copyMigration("V6__them_last_processed_at_cho_job_lease.sql");
         copyMigration("V7__them_trang_thai_can_tinh_goi_y.sql");
         assertThat(db.flyway(location).migrate().migrationsExecuted).isEqualTo(2);
         assertThat(db.flyway(location).validateWithResult().validationSuccessful).isTrue();
         assertThat(count("SELECT count(*) FROM se214.job_lease "
-                + "WHERE job_name='tinh_diem_goi_y' AND locked_by='worker-cu' AND fencing_token=5")).isEqualTo(1);
+                + "WHERE job_name='tinh_diem_goi_y' AND instance_id='worker-cu' AND lease_token='token-cu'")).isEqualTo(1);
     }
 
     @Test
@@ -345,6 +345,7 @@ class FlywayMigrationTests {
         copyMigrationIfExists("V4__vi_dien_tu_so_giao_dich_va_lan_mua_goi.sql");
         copyMigrationIfExists("V5__them_fencing_token_cho_job_lease.sql");
         copyMigrationIfExists("V6__them_last_processed_at_cho_job_lease.sql");
+        copyMigrationIfExists("V7__them_trang_thai_can_tinh_goi_y.sql");
         return "filesystem:" + temporaryMigrations.toAbsolutePath().toString().replace('\\', '/');
     }
 
