@@ -152,6 +152,7 @@ class PostgreSqlJobLeaseFencingTests {
             assertThat(leaseRepository.findLastProcessedAt(job)).contains(takeover);
         } finally {
             new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                jdbc.execute("SET CONSTRAINTS ALL DEFERRED");
                 jdbc.update("DELETE FROM se214.diem_goi_y WHERE tai_khoan_id = ?", userId);
                 jdbc.update("DELETE FROM se214.job_lease WHERE job_name = ?", job);
                 jdbc.update("DELETE FROM se214.phien_ban_tin WHERE tin_id = ?", tinId);
