@@ -31,7 +31,7 @@ import org.springframework.test.context.ContextConfiguration;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-@SpringBootTest(properties = "app.repository.type=postgres")
+@SpringBootTest(properties = {"app.repository.type=postgres", "spring.task.scheduling.enabled=false"})
 @ContextConfiguration(initializers = TestDatabaseSettings.SpringInitializer.class)
 class PostgreSqlJobLeaseFencingTests {
 
@@ -131,7 +131,7 @@ class PostgreSqlJobLeaseFencingTests {
                 diemGoiYRepository.saveAll(List.of(new DiemGoiY(userId, tinId, new BigDecimal("91.2500"), t1)));
                 assertThat(leaseRepository.updateLastProcessedAtWithToken(job, token, t1)).isTrue();
                 throw new IllegalStateException("simulated failure after saveAll");
-            })).isInstanceOf(IllegalStateException.class);
+            })).hasMessageContaining("simulated failure after saveAll");
 
             assertThat(diemGoiYRepository.findByTaiKhoanIdAndTinId(userId, tinId)).isEmpty();
             assertThat(leaseRepository.findLastProcessedAt(job)).contains(t0);
@@ -149,6 +149,7 @@ class PostgreSqlJobLeaseFencingTests {
         Instant restartAt = t0.plus(Duration.ofMinutes(8));
 
         try {
+            jdbc.update("DELETE FROM se214.job_lease WHERE job_name = ?", JobTinhDiemGoiYNenService.TEN_JOB);
             JobTinhDiemGoiYNenService workerBeforeRestart = new JobTinhDiemGoiYNenService(
                     leaseRepository,
                     lichSuXemRepository,
