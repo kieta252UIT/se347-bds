@@ -117,21 +117,22 @@ class FlywayMigrationTests {
                 diemRepo.saveAll(List.of(new DiemGoiY(owner, listing.id(), new BigDecimal("75"), now)));
 
                 // Kiểm tra không mất quyền của các module cũ trên main (ví, gói đẩy tin, báo cáo, ảnh bằng chứng)
+                UUID viId = UUID.randomUUID();
                 UUID goiId = UUID.randomUUID();
                 UUID baoCaoId = UUID.randomUUID();
                 UUID anhBangChungId = UUID.randomUUID();
                 runtimeJdbc.update(
-                        "INSERT INTO se214.vi_dien_tu (tai_khoan_id, so_du_vnd) VALUES (?, 100000)",
-                        owner);
+                        "INSERT INTO se214.vi_dien_tu (id, tai_khoan_id, so_du_vnd) VALUES (?, ?, 100000)",
+                        viId, owner);
                 runtimeJdbc.update(
                         "UPDATE se214.vi_dien_tu SET so_du_vnd = 50000 WHERE tai_khoan_id = ?",
                         owner);
                 runtimeJdbc.update(
-                        "INSERT INTO se214.goi_day_tin (id, ma_goi, ten_goi, gia_vnd, thoi_han_ngay) VALUES (?, ?, 'Goi test', 10000, 7)",
-                        goiId, "GOI-" + goiId);
+                        "INSERT INTO se214.goi_day_tin (id, tin_id, trang_thai, thoi_luong_con_lai, het_han_luc) VALUES (?, ?, 'tam_dung_cho_duyet', interval '7 days', NULL)",
+                        goiId, listing.id());
                 runtimeJdbc.update(
-                        "INSERT INTO se214.bao_cao_vi_pham (id, tin_id, nguoi_gui_id, ly_do, mo_ta) VALUES (?, ?, ?, 'lua_dao', 'Mô tả test')",
-                        baoCaoId, listing.id(), owner);
+                        "INSERT INTO se214.bao_cao_vi_pham (id, tin_id, nguoi_gui_id, phien_ban_tham_chieu_id, ly_do, mo_ta) VALUES (?, ?, ?, ?, 'lua_dao', 'Mô tả test')",
+                        baoCaoId, listing.id(), owner, listing.version());
                 runtimeJdbc.update(
                         "INSERT INTO se214.anh_bang_chung (id, nguoi_tai_id, khoa_tep_goc, khoa_anh_hien_thi, mime_type, kich_thuoc_byte) VALUES (?, ?, 'k1', 'k2', 'image/png', 100)",
                         anhBangChungId, owner);
