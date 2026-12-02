@@ -275,6 +275,18 @@ class PostgreSqlGoiYIntegrationTests {
                 new BigDecimal("1500000000"), T0);
         var runtimeUser = session(VaiTroTaiKhoan.NGUOI_DUNG);
 
+        // Đảm bảo role se214_runtime tồn tại và được cấp quyền đầy đủ trước khi chạy API bằng runtime role
+        Boolean roleExists = jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'se214_runtime')", Boolean.class);
+        if (!Boolean.TRUE.equals(roleExists)) {
+            jdbc.execute("CREATE ROLE se214_runtime NOLOGIN");
+        }
+        String grantsSql = java.nio.file.Files.readString(java.nio.file.Path.of("scripts/database/cap-quyen-runtime.sql"))
+                .lines()
+                .filter(line -> !line.trim().startsWith("\\"))
+                .collect(java.util.stream.Collectors.joining("\n"));
+        jdbc.execute(grantsSql);
+
         try (var conn = jdbc.getDataSource().getConnection()) {
             var runtimeDs = new org.springframework.jdbc.datasource.SingleConnectionDataSource(conn, true);
             var runtimeJdbc = new JdbcTemplate(runtimeDs);
@@ -323,7 +335,7 @@ class PostgreSqlGoiYIntegrationTests {
         UUID userId = account("late-commit-user");
         UUID reviewer = account("late-commit-rev");
         UUID tinId = UUID.randomUUID();
-        Instant t1 = Instant.parse("2026-11-24T10:00:00Z");
+        Instant t1 = Instant.parse("2026-12-01T10:00:00Z");
         Instant t2 = t1.plusSeconds(60);
         Instant t3 = t2.plusSeconds(60);
         insertListing(tinId, UUID.randomUUID(), userId, reviewer, "GOIY-LATE-" + UUID.randomUUID(),
@@ -356,7 +368,7 @@ class PostgreSqlGoiYIntegrationTests {
 
         String jobName = com.realestates.backend.recommendation.application.JobTinhDiemGoiYNenService.TEN_JOB;
         jdbc.update("DELETE FROM se214.job_lease WHERE job_name = ?", jobName);
-        jdbc.update("DELETE FROM se214.goi_y_tai_khoan_can_tinh WHERE tai_khoan_id = ?", userId);
+        jdbc.update("DELETE FROM se214.goi_y_tai_khoan_can_tinh");
         jdbc.update("DELETE FROM se214.diem_goi_y WHERE tai_khoan_id = ?", userId);
 
         txThread.start();
