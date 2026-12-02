@@ -163,20 +163,20 @@ class QuanLyGoiDayTinApplicationServiceTest {
         assertTrue(quote.duDieuKienMua());
         assertFalse(quote.canXacNhanCongDon());
 
-        // 2. Người dùng khác xem báo giá tin của chủ tin -> bị chặn
-        ListingNotEligibleForPackageException exQuoteOther = assertThrows(
-                ListingNotEligibleForPackageException.class,
+        // 2. Người dùng khác xem báo giá tin của chủ tin -> che tồn tại bằng 404 KHONG_TIM_THAY
+        com.realestates.backend.listing.exception.ListingNotFoundException exQuoteOther = assertThrows(
+                com.realestates.backend.listing.exception.ListingNotFoundException.class,
                 () -> goiDayTinService.layThongTinGoiVaSoDu(cookieNguoiKhac, tinId)
         );
-        assertEquals("KHONG_PHAI_CHU_TIN", exQuoteOther.getMaLoi());
+        assertEquals("KHONG_TIM_THAY", exQuoteOther.getMaLoi());
 
-        // 3. Người dùng khác cố mua gói trên tin của chủ tin -> bị chặn, không trừ tiền của ai
-        YeuCauMuaGoiRequest reqOther = new YeuCauMuaGoiRequest("GOI_7_NGAY", "INTENT_OTHER_01", false);
-        ListingNotEligibleForPackageException exBuyOther = assertThrows(
-                ListingNotEligibleForPackageException.class,
+        // 3. Người dùng khác cố mua gói trên tin của chủ tin -> che tồn tại bằng 404 KHONG_TIM_THAY, không trừ tiền của ai
+        YeuCauMuaGoiRequest reqOther = new YeuCauMuaGoiRequest("7_ngay", "INTENT_OTHER_01", false);
+        com.realestates.backend.listing.exception.ListingNotFoundException exBuyOther = assertThrows(
+                com.realestates.backend.listing.exception.ListingNotFoundException.class,
                 () -> goiDayTinService.muaGoi(cookieNguoiKhac, tinId, reqOther)
         );
-        assertEquals("KHONG_PHAI_CHU_TIN", exBuyOther.getMaLoi());
+        assertEquals("KHONG_TIM_THAY", exBuyOther.getMaLoi());
         assertEquals(new BigDecimal("500000"), viDienTuRepository.findByTaiKhoanId(nguoiKhacId).orElseThrow().soDuVnd());
         assertTrue(goiDayTinRepository.findGoiChuaKetThuc(tinId).isEmpty());
     }

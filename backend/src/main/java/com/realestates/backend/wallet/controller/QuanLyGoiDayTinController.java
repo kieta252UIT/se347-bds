@@ -1,12 +1,15 @@
 package com.realestates.backend.wallet.controller;
 
 import com.realestates.backend.auth.controller.AuthCsrfAndMeController;
+import com.realestates.backend.auth.dto.FieldErrorItem;
+import com.realestates.backend.auth.exception.AuthValidationException;
 import com.realestates.backend.config.AuthSessionCookieConfig;
 import com.realestates.backend.wallet.application.QuanLyGoiDayTinApplicationService;
 import com.realestates.backend.wallet.dto.KetQuaMuaGoiResponse;
 import com.realestates.backend.wallet.dto.ThongTinMuaGoiResponse;
 import com.realestates.backend.wallet.dto.YeuCauMuaGoiRequest;
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.CacheControl;
@@ -69,6 +72,18 @@ public class QuanLyGoiDayTinController {
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKeyHeader,
             @RequestBody YeuCauMuaGoiRequest yeuCau
     ) {
+        if (request.getRequestURI() != null && request.getRequestURI().endsWith("/boost-purchases")
+                && (idempotencyKeyHeader == null || idempotencyKeyHeader.isBlank())) {
+            throw new AuthValidationException(
+                    "DU_LIEU_KHONG_HOP_LE",
+                    "Header Idempotency-Key là bắt buộc.",
+                    List.of(new FieldErrorItem(
+                            "Idempotency-Key",
+                            "DU_LIEU_KHONG_HOP_LE",
+                            "Header Idempotency-Key không được để trống."
+                    ))
+            );
+        }
         String rawSessionCookie = AuthCsrfAndMeController.docGiaTriCookie(
                 request,
                 authSessionCookieConfig.getSessionCookieName()

@@ -106,10 +106,21 @@ public class QuanLyGoiDayTinApplicationService {
     public ThongTinMuaGoiResponse layThongTinGoiVaSoDu(String rawSessionCookie, UUID tinId) {
         Objects.requireNonNull(tinId, "tinId không được null");
 
-        ThongTinTinKiemTra thongTinTin = kiemTraTinPort.docThongTinTin(tinId)
-                .orElseThrow(ListingNotFoundException::new);
-
-        PrincipalPhienHienTai principal = xacThucChinhChuTin(rawSessionCookie, thongTinTin.chuId());
+        AtomicReference<ThongTinTinKiemTra> tinRef = new AtomicReference<>();
+        PrincipalPhienHienTai principal = permissionAndCsrfService.kiemTraQuyenThaoTacCheTonTaiTaiNguyen(
+                rawSessionCookie,
+                ThaoTacNghiepVu.KICH_HOAT_GOI_DAY_TIN,
+                () -> kiemTraTinPort.docThongTinTin(tinId).map(tin -> {
+                    tinRef.set(tin);
+                    return tin.chuId();
+                }).orElse(null),
+                ListingNotFoundException::new,
+                null
+        );
+        if (principal.getVaiTro() != VaiTroTaiKhoan.NGUOI_DUNG) {
+            throw new InsufficientPermissionException("Chỉ vai trò Người dùng mới được phép mua gói đẩy tin.");
+        }
+        ThongTinTinKiemTra thongTinTin = Objects.requireNonNull(tinRef.get(), "Thông tin tin không được null");
 
         BigDecimal soDu = viDienTuRepository.findByTaiKhoanId(principal.getTaiKhoanId())
                 .map(ViDienTu::soDuVnd)
@@ -143,7 +154,7 @@ public class QuanLyGoiDayTinApplicationService {
 
         List<ThongTinMuaGoiResponse.GoiHoTroDto> cacGoiHoTro = Arrays.stream(LoaiGoiDayTin.values())
                 .map(g -> new ThongTinMuaGoiResponse.GoiHoTroDto(
-                        g.name(),
+                        g.getMaChuan(),
                         g.getTenGoi(),
                         g.getGiaVnd(),
                         g.getSoNgay()
@@ -218,7 +229,7 @@ public class QuanLyGoiDayTinApplicationService {
         AtomicReference<ThongTinTinKiemTra> lockedTinRef = new AtomicReference<>();
 
         try {
-            return permissionAndCsrfService.thucThiGhiCoKiemLaiQuyenTrongTransaction(
+            return permissionAndCsrfService.thucThiGhiCoCheTonTaiTaiNguyenTrongTransaction(
                     rawSessionCookie,
                     ThaoTacNghiepVu.KICH_HOAT_GOI_DAY_TIN,
                     () -> {
@@ -226,30 +237,34 @@ public class QuanLyGoiDayTinApplicationService {
                         // [Bậc 1] tai_khoan FOR UPDATE và [Bậc 2] phien_xac_thuc FOR UPDATE
                         // Tiếp tục khóa theo đúng thứ tự: [Bậc 4] vi_dien_tu -> [Bậc 6] tin_bat_dong_san
                         UUID callerId = callerOuter.getTaiKhoanId();
-                        ViDienTu vi = viDienTuRepository.findByTaiKhoanIdForUpdate(callerId)
-                                .orElseGet(() -> viDienTuRepository.save(ViDienTu.khoiTao(callerId)));
+                        ViDienTu vi = viDienTuRepository.findByTaiKhoanIdForUpdate(callerId).orElse(null);
+                        if (vi == null) {
+                            viDienTuRepository.createIfAbsent(callerId);
+                            vi = viDienTuRepository.findByTaiKhoanIdForUpdate(callerId)
+                                    .orElseThrow(() -> new IllegalStateException("Không thể khóa ví sau khi khởi tạo."));
+                        }
                         lockedViRef.set(vi);
 
                         ThongTinTinKiemTra tin = kiemTraTinPort.khoaVaDocThongTinTin(tinId)
                                 .orElseThrow(ListingNotFoundException::new);
                         lockedTinRef.set(tin);
-
-                        if (!callerId.equals(tin.chuId())) {
-                            throw ListingNotEligibleForPackageException.khongPhaiChuTin();
-                        }
                         return tin.chuId();
                     },
+                    ListingNotFoundException::new,
                     tinId,
                     null,
-                    freshPrincipal -> thucThiMuaGoiTrongKhoa(
-                            freshPrincipal,
-                            tinId,
-                            maYDinhChuan,
-                            loaiGoi,
-                            dongYCongDon,
-                            duLieuBam,
-                            Objects.requireNonNull(lockedViRef.get(), "Ví đã khóa không được null"),
-                            Objects.requireNonNull(lockedTinRef.get(), "Tin đã khóa không được null")
+                    freshPrincipal -> viDienTuRepository.thucThiTrongKhoaTaiKhoan(
+                            freshPrincipal.getTaiKhoanId(),
+                            () -> thucThiMuaGoiTrongKhoa(
+                                    freshPrincipal,
+                                    tinId,
+                                    maYDinhChuan,
+                                    loaiGoi,
+                                    dongYCongDon,
+                                    duLieuBam,
+                                    Objects.requireNonNull(lockedViRef.get(), "Ví đã khóa không được null"),
+                                    Objects.requireNonNull(lockedTinRef.get(), "Tin đã khóa không được null")
+                            )
                     )
             );
         } catch (DuplicateKeyException ex) {
@@ -444,34 +459,6 @@ public class QuanLyGoiDayTinApplicationService {
         return ketQuaGoc;
     }
 
-    private PrincipalPhienHienTai xacThucChinhChuTin(String rawSessionCookie, UUID chuTinId) {
-        PrincipalPhienHienTai principal;
-        try {
-            principal = permissionAndCsrfService.kiemTraQuyenThaoTac(
-                    rawSessionCookie,
-                    ThaoTacNghiepVu.KICH_HOAT_GOI_DAY_TIN,
-                    chuTinId,
-                    null
-            );
-        } catch (InsufficientPermissionException ex) {
-            PrincipalPhienHienTai caller = permissionAndCsrfService.kiemTraPhienVaQuyenHienTai(rawSessionCookie);
-            if (caller.getVaiTro() == VaiTroTaiKhoan.NGUOI_DUNG && !caller.getTaiKhoanId().equals(chuTinId)) {
-                throw ListingNotEligibleForPackageException.khongPhaiChuTin();
-            }
-            throw ex;
-        }
-        if (principal == null) {
-            principal = permissionAndCsrfService.kiemTraPhienVaQuyenHienTai(rawSessionCookie);
-        }
-        if (principal.getVaiTro() != VaiTroTaiKhoan.NGUOI_DUNG) {
-            throw new InsufficientPermissionException("Chỉ vai trò Người dùng mới được phép mua gói đẩy tin.");
-        }
-        if (!principal.getTaiKhoanId().equals(chuTinId)) {
-            throw ListingNotEligibleForPackageException.khongPhaiChuTin();
-        }
-        return principal;
-    }
-
     private static String tinhDuLieuBamMuaGoi(UUID tinId, LoaiGoiDayTin loaiGoi, boolean dongYCongDon) {
         Map<String, Object> canonical = new LinkedHashMap<>();
         canonical.put("dongYCongDon", dongYCongDon);
@@ -482,6 +469,8 @@ public class QuanLyGoiDayTinApplicationService {
 
     private static String taoKetQuaJsonSnapshot(KetQuaMuaGoiResponse ketQua, LoaiGoiDayTin loaiGoi) {
         Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("thanhCong", ketQua.thanhCong());
+        snapshot.put("thongDiep", ketQua.thongDiep());
         snapshot.put("giaoDichId", ketQua.maGiaoDich().toString());
         snapshot.put("lanMuaId", ketQua.lanMuaId() != null ? ketQua.lanMuaId().toString() : null);
         snapshot.put("goiId", ketQua.goi().id().toString());
@@ -500,10 +489,9 @@ public class QuanLyGoiDayTinApplicationService {
             );
         }
 
-        Optional<LanMuaGoi> lanMuaOpt = lanMuaGoiRepository.findByGiaoDichViId(giaoDichCu.id());
-        UUID lanMuaId = lanMuaOpt.map(LanMuaGoi::id).orElse(null);
-        UUID goiId = lanMuaOpt.map(LanMuaGoi::goiId).orElse(null);
-
+        Boolean thanhCong = null;
+        String thongDiep = null;
+        BigDecimal soDuConLaiVnd = null;
         String trangThaiGoi = null;
         String hetHanLucStr = null;
         String goiIdStr = null;
@@ -515,6 +503,15 @@ public class QuanLyGoiDayTinApplicationService {
             try {
                 JsonNode root = OBJECT_MAPPER.readTree(rawSnapshot);
                 if (root != null && root.isObject()) {
+                    JsonNode thanhCongNode = root.get("thanhCong");
+                    if (thanhCongNode != null && thanhCongNode.isBoolean()) {
+                        thanhCong = thanhCongNode.asBoolean();
+                    }
+                    thongDiep = readJsonText(root, "thongDiep");
+                    String soDuStr = readJsonText(root, "soDuSauVnd");
+                    if (soDuStr != null) {
+                        soDuConLaiVnd = new BigDecimal(soDuStr);
+                    }
                     trangThaiGoi = readJsonText(root, "trangThaiGoi");
                     hetHanLucStr = readJsonText(root, "hetHanLuc");
                     goiIdStr = readJsonText(root, "goiId");
@@ -522,20 +519,31 @@ public class QuanLyGoiDayTinApplicationService {
                     thoiLuongGiay = readJsonLong(root, "thoiLuongConLaiGiay");
                 }
             } catch (Exception ignored) {
-                // Nếu ket_qua_json không đọc được thì dùng dữ liệu từ lan_mua_goi và goi_day_tin bên dưới
+                // Nếu ket_qua_json không đọc được thì dùng dữ liệu dự phòng bên dưới
             }
         }
 
-        if (goiId == null && goiIdStr != null) {
+        UUID goiId = null;
+        if (goiIdStr != null) {
             try {
                 goiId = UUID.fromString(goiIdStr);
             } catch (IllegalArgumentException ignored) {
             }
         }
-        if (lanMuaId == null && lanMuaIdStr != null) {
+        UUID lanMuaId = null;
+        if (lanMuaIdStr != null) {
             try {
                 lanMuaId = UUID.fromString(lanMuaIdStr);
             } catch (IllegalArgumentException ignored) {
+            }
+        }
+        if (goiId == null || lanMuaId == null) {
+            Optional<LanMuaGoi> lanMuaOpt = lanMuaGoiRepository.findByGiaoDichViId(giaoDichCu.id());
+            if (lanMuaId == null) {
+                lanMuaId = lanMuaOpt.map(LanMuaGoi::id).orElse(null);
+            }
+            if (goiId == null) {
+                goiId = lanMuaOpt.map(LanMuaGoi::goiId).orElse(null);
             }
         }
         Instant hetHanLuc = null;
@@ -546,7 +554,7 @@ public class QuanLyGoiDayTinApplicationService {
             }
         }
 
-        if (goiId == null || hetHanLuc == null || trangThaiGoi == null) {
+        if (goiId == null || trangThaiGoi == null) {
             GoiDayTin goiFallback = (goiId != null ? goiDayTinRepository.findById(goiId) : Optional.<GoiDayTin>empty())
                     .or(() -> goiDayTinRepository.findGoiChuaKetThuc(tinId))
                     .orElse(null);
@@ -557,15 +565,18 @@ public class QuanLyGoiDayTinApplicationService {
             }
         }
 
-        return KetQuaMuaGoiResponse.thanhCong(
-                "Yêu cầu mua gói đã được xử lý thành công trước đó (Replay)",
+        return new KetQuaMuaGoiResponse(
+                thanhCong != null ? thanhCong : true,
+                thongDiep != null ? thongDiep : "Mua và kích hoạt gói đẩy tin thành công",
                 giaoDichCu.id(),
                 lanMuaId,
-                giaoDichCu.soDuSau(),
-                goiId,
-                trangThaiGoi != null ? trangThaiGoi : "dang_hoat_dong",
-                hetHanLuc,
-                thoiLuongGiay
+                soDuConLaiVnd != null ? soDuConLaiVnd : giaoDichCu.soDuSau(),
+                new KetQuaMuaGoiResponse.ThongTinGoiKetQua(
+                        goiId,
+                        trangThaiGoi != null ? trangThaiGoi : "dang_hoat_dong",
+                        hetHanLuc,
+                        thoiLuongGiay
+                )
         );
     }
 

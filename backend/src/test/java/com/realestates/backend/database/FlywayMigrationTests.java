@@ -3,9 +3,20 @@ package com.realestates.backend.database;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.realestates.backend.wallet.domain.GiaoDichVi;
+import com.realestates.backend.wallet.domain.GoiDayTin;
+import com.realestates.backend.wallet.domain.LanMuaGoi;
+import com.realestates.backend.wallet.domain.ViDienTu;
+import com.realestates.backend.wallet.infrastructure.PostgreSqlGiaoDichViRepository;
+import com.realestates.backend.wallet.infrastructure.PostgreSqlGoiDayTinRepository;
+import com.realestates.backend.wallet.infrastructure.PostgreSqlLanMuaGoiRepository;
+import com.realestates.backend.wallet.infrastructure.PostgreSqlViDienTuRepository;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
@@ -14,6 +25,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
 /** Kiểm migration và bất biến SQL trên PostgreSQL thật, không thay test API/provider. */
 class FlywayMigrationTests {
@@ -365,6 +378,64 @@ class FlywayMigrationTests {
         UUID walletId = UUID.randomUUID();
         execute("INSERT INTO se214.vi_dien_tu(id,tai_khoan_id,so_du_vnd) VALUES ('" + walletId + "','" + owner + "',500000)");
         reject("23514", "UPDATE se214.vi_dien_tu SET so_du_vnd=-1 WHERE id='" + walletId + "'");
+    }
+
+    @Test
+    void runtimeRoleCanPurchasePackageWithWallet() throws Exception {
+        ensureRuntimeRole();
+        applyRuntimeGrants();
+        UUID owner = createAccount();
+        Listing listing = createListing(owner);
+        Instant now = Instant.parse("2026-11-29T10:00:00Z");
+
+        try (var connection = db.connect()) {
+            JdbcTemplate runtimeJdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+            PostgreSqlViDienTuRepository viRepo = new PostgreSqlViDienTuRepository(runtimeJdbc);
+            PostgreSqlGiaoDichViRepository gdRepo = new PostgreSqlGiaoDichViRepository(runtimeJdbc);
+            PostgreSqlGoiDayTinRepository goiRepo = new PostgreSqlGoiDayTinRepository(runtimeJdbc);
+            PostgreSqlLanMuaGoiRepository lanMuaRepo = new PostgreSqlLanMuaGoiRepository(runtimeJdbc);
+
+            runtimeJdbc.execute("SET ROLE se214_runtime");
+            try {
+                ViDienTu vi = viRepo.createIfAbsent(owner).congTien(new BigDecimal("500000"), now);
+                viRepo.save(vi);
+                ViDienTu viSauMua = vi.truTien(new BigDecimal("49000"), now);
+                GiaoDichVi gd = gdRepo.save(GiaoDichVi.taoButToanTruTienCoSnapshot(
+                        UUID.randomUUID(), vi.id(), "mua_goi", new BigDecimal("49000"),
+                        new BigDecimal("500000"), viSauMua.soDuVnd(), "RUNTIME_SMOKE_" + owner,
+                        "hash", "{\"thanhCong\":true}", "Smoke mua gói se214_runtime", now));
+                GoiDayTin goi = goiRepo.save(GoiDayTin.taoMoiDangHoatDong(listing.id(), Duration.ofDays(7), now));
+                viRepo.save(viSauMua);
+                lanMuaRepo.save(new LanMuaGoi(UUID.randomUUID(), goi.id(), gd.id(), new BigDecimal("49000"), Duration.ofDays(7), now));
+                goiRepo.ghiSuKienGoi(goi.id(), owner, "mua_moi", Duration.ZERO, Duration.ofDays(7), now);
+            } finally {
+                runtimeJdbc.execute("RESET ROLE");
+            }
+        }
+
+        assertThat(count("SELECT so_du_vnd FROM se214.vi_dien_tu WHERE tai_khoan_id='" + owner + "'")).isEqualTo(451000);
+        assertThat(count("SELECT count(*) FROM se214.lan_mua_goi")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.goi_day_tin WHERE tin_id='" + listing.id() + "'")).isEqualTo(1);
+    }
+
+    private void ensureRuntimeRole() throws SQLException {
+        boolean exists;
+        try (var connection = db.connect(); var statement = connection.createStatement();
+             var result = statement.executeQuery("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='se214_runtime')")) {
+            result.next();
+            exists = result.getBoolean(1);
+        }
+        if (!exists) {
+            execute("CREATE ROLE se214_runtime NOLOGIN");
+        }
+    }
+
+    private void applyRuntimeGrants() throws Exception {
+        Path script = Path.of("scripts/database/cap-quyen-runtime.sql");
+        String sql = Files.readString(script).lines()
+                .filter(line -> !line.trim().startsWith("\\"))
+                .collect(java.util.stream.Collectors.joining("\n"));
+        execute(sql);
     }
 
     private String temporaryLocation() {

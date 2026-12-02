@@ -20,6 +20,7 @@ import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 @ConditionalOnProperty(name = "app.repository.type", havingValue = "postgres")
@@ -99,6 +100,7 @@ public class PostgreSqlTaiKhoanRepository implements TaiKhoanRepository {
     }
 
     @Override
+    @Transactional
     public TaiKhoan save(TaiKhoan taiKhoan) {
         Objects.requireNonNull(taiKhoan, "taiKhoan không được null");
         String sql = """
@@ -135,6 +137,11 @@ public class PostgreSqlTaiKhoanRepository implements TaiKhoanRepository {
                     taiKhoan.getMaThaoTacAuth(),
                     Timestamp.from(taiKhoan.getCapNhatAuthLuc())
             );
+            jdbcTemplate.update("""
+                    INSERT INTO se214.vi_dien_tu (id, tai_khoan_id, so_du_vnd, tao_luc, cap_nhat_luc)
+                    VALUES (?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                    ON CONFLICT (tai_khoan_id) DO NOTHING
+                    """, UUID.randomUUID(), taiKhoan.getId());
             return taiKhoan;
         } catch (DuplicateKeyException ex) {
             throw new EmailAlreadyExistsException();
