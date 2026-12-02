@@ -63,7 +63,9 @@ import org.springframework.mock.web.MockServletContext;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 
@@ -90,6 +92,7 @@ class PostgreSqlGoiYIntegrationTests {
     @Autowired private CurrentPermissionAndCsrfService permissionAndCsrfService;
     @Autowired private AuthBrowserSessionLifecyclePort sessionLifecyclePort;
     @Autowired private AuthSessionCookieConfig cookieConfig;
+    @Autowired private PlatformTransactionManager transactionManager;
 
     private AnnotationConfigWebApplicationContext mvcContext;
     private MockMvc mockMvc;
@@ -283,19 +286,21 @@ class PostgreSqlGoiYIntegrationTests {
 
     private void insertListing(UUID listingId, UUID versionId, UUID owner, UUID reviewer,
             String khuVuc, BigDecimal price, Instant posted) {
-        jdbc.update("""
-                INSERT INTO se214.tin_bat_dong_san
-                    (id, chu_id, trang_thai, ngay_dang, phien_ban_hien_tai_id, phien_ban_da_duyet_id)
-                VALUES (?, ?, 'da_duyet', ?, ?, ?)
-                """, listingId, owner, Timestamp.from(posted), versionId, versionId);
-        jdbc.update("""
-                INSERT INTO se214.phien_ban_tin
-                    (id,tin_id,so_phien_ban,tieu_de,mo_ta,loai_giao_dich,loai_bds,gia_goc,don_vi_gia,
-                     dien_tich_m2,dia_chi,khu_vuc,vi_do,kinh_do,ket_qua_so_bo,ket_qua_kiem_duyet,
-                     nguoi_duyet_id,thoi_diem_quyet_dinh)
-                VALUES (?, ?, 1, 'Tin test', 'Mô tả test', 'ban', 'can_ho', ?, 'vnd_tong',
-                        50, 'Địa chỉ', ?, 10.7, 106.7, 'hop_le', 'da_duyet', ?, ?)
-                """, versionId, listingId, price, khuVuc, reviewer, Timestamp.from(posted));
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            jdbc.update("""
+                    INSERT INTO se214.tin_bat_dong_san
+                        (id, chu_id, trang_thai, ngay_dang, phien_ban_hien_tai_id, phien_ban_da_duyet_id)
+                    VALUES (?, ?, 'da_duyet', ?, ?, ?)
+                    """, listingId, owner, Timestamp.from(posted), versionId, versionId);
+            jdbc.update("""
+                    INSERT INTO se214.phien_ban_tin
+                        (id,tin_id,so_phien_ban,tieu_de,mo_ta,loai_giao_dich,loai_bds,gia_goc,don_vi_gia,
+                         dien_tich_m2,dia_chi,khu_vuc,vi_do,kinh_do,ket_qua_so_bo,ket_qua_kiem_duyet,
+                         nguoi_duyet_id,thoi_diem_quyet_dinh)
+                    VALUES (?, ?, 1, 'Tin test', 'Mô tả test', 'ban', 'can_ho', ?, 'vnd_tong',
+                            50, 'Địa chỉ', ?, 10.7, 106.7, 'hop_le', 'da_duyet', ?, ?)
+                    """, versionId, listingId, price, khuVuc, reviewer, Timestamp.from(posted));
+        });
     }
 
     private SessionFixture session(VaiTroTaiKhoan role) {
