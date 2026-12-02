@@ -615,4 +615,177 @@ class JobTinhDiemGoiYNenServiceTest {
         assertEquals(0, ketQua4.soLanRetry());
         assertFalse(ketQua4.daKichHoatFallback());
     }
+
+    @Test
+    @DisplayName("Review Điểm 1: scheduledRun() chạy trễ ở giây 65 vẫn quét được tương tác ở giây 2 nhờ checkpoint bền vững")
+    void testScheduledRun_NhipChayTre_VanQuetDuocTuongTacGiuaHaiNhip() {
+        UUID userId = UUID.randomUUID();
+        UUID tinId = UUID.randomUUID();
+        kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(
+                tinId, UUID.randomUUID(), "Căn hộ Q1", "Mô tả", "ban", "can_ho",
+                new BigDecimal("2000000000"), "vnd_tong", new BigDecimal("2000000000"),
+                BigDecimal.ZERO, new BigDecimal("50"), "Địa chỉ", "Quan 1",
+                ViTriToaDo.TOA_DO_MAC_DINH_TPHCM, now, null, "da_duyet", "hoat_dong", false
+        ));
+
+        java.util.concurrent.atomic.AtomicReference<Instant> clockRef = new java.util.concurrent.atomic.AtomicReference<>(now);
+        Clock controllableClock = new Clock() {
+            @Override public ZoneOffset getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() { return clockRef.get(); }
+        };
+
+        JobTinhDiemGoiYNenService jobService = new JobTinhDiemGoiYNenService(
+                leaseRepository, lichSuXemRepository, diemGoiYRepository, kiemTraTinAdapter,
+                thuatToanTinhDiem, controllableClock, "worker-scheduled",
+                Duration.ofMinutes(2), 3, 0L
+        );
+
+        // Nhịp 1 tại t = 0s
+        jobService.scheduledRun();
+        assertEquals(Optional.of(now), leaseRepository.findLastProcessedAt(JobTinhDiemGoiYNenService.TEN_JOB));
+
+        // Tương tác phát sinh ở giây thứ 2, nhưng nhịp 2 chạy trễ ở giây thứ 65 (> 60s)
+        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), userId, tinId, now.plusSeconds(2)));
+        clockRef.set(now.plusSeconds(65));
+        jobService.scheduledRun();
+
+        assertFalse(diemGoiYRepository.findByTaiKhoanId(userId).isEmpty(),
+                "Nhịp chạy trễ ở giây 65 phải quét từ checkpoint giây 0 nên không được bỏ sót tương tác ở giây 2");
+        assertEquals(Optional.of(now.plusSeconds(65)),
+                leaseRepository.findLastProcessedAt(JobTinhDiemGoiYNenService.TEN_JOB));
+    }
+
+    @Test
+    @DisplayName("Review Điểm 2 & 3: Shared fallback trên repo dùng chung cho API khác instance & chỉ xóa khi worker giữ lease hoàn tất")
+    void testSharedFallbackChoInstanceKhacVaXoaKhiThanhCong() {
+        UUID userId = UUID.randomUUID();
+        UUID near = UUID.randomUUID();
+        UUID far = UUID.randomUUID();
+        kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(
+                near, UUID.randomUUID(), "Tin gần", "Mô tả", "ban", "can_ho",
+                new BigDecimal("2000000000"), "vnd_tong", new BigDecimal("2000000000"),
+                BigDecimal.ZERO, new BigDecimal("50"), "Địa chỉ", "Quan 1",
+                new ViTriToaDo(new BigDecimal("10.77"), new BigDecimal("106.70")),
+                now, null, "da_duyet", "hoat_dong", false
+        ));
+        kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(
+                far, UUID.randomUUID(), "Tin xa", "Mô tả", "ban", "can_ho",
+                new BigDecimal("2000000000"), "vnd_tong", new BigDecimal("2000000000"),
+                BigDecimal.ZERO, new BigDecimal("50"), "Địa chỉ", "Can Gio",
+                new ViTriToaDo(new BigDecimal("10.40"), new BigDecimal("106.90")),
+                now, null, "da_duyet", "hoat_dong", false
+        ));
+        diemGoiYRepository.save(new DiemGoiY(userId, near, new BigDecimal("10"), now.minusSeconds(60)));
+        diemGoiYRepository.save(new DiemGoiY(userId, far, new BigDecimal("95"), now.minusSeconds(60)));
+        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), userId, far, now.minusSeconds(20)));
+
+        // Worker A lỗi 3 lần -> ghi last_failed_at vào leaseRepository dùng chung
+        KiemTraTinChoGoiYPort failingPort = Mockito.mock(KiemTraTinChoGoiYPort.class);
+        Mockito.when(failingPort.layDanhSachTinCongKhaiHopLe(Mockito.any(), Mockito.any()))
+                .thenThrow(new RuntimeException("DB error"));
+        JobTinhDiemGoiYNenService workerA = new JobTinhDiemGoiYNenService(
+                leaseRepository, lichSuXemRepository, diemGoiYRepository, failingPort,
+                thuatToanTinhDiem, fixedClock, "worker-A", Duration.ofMinutes(2), 3, 0L
+        );
+        assertFalse(workerA.chayJobMoiPhut().thanhCong());
+        assertTrue(leaseRepository.isFallbackActive(JobTinhDiemGoiYNenService.TEN_JOB));
+
+        // API trên instance khác (không dùng workerA bean, chỉ đọc leaseRepository dùng chung) phải fallback về gần trước
+        var permMock = Mockito.mock(com.realestates.backend.auth.application.CurrentPermissionAndCsrfService.class);
+        var principal = new com.realestates.backend.auth.domain.PrincipalPhienHienTai(
+                UUID.randomUUID(), userId, "hash", "u@test.local", "User", "0900000000",
+                com.realestates.backend.auth.domain.VaiTroTaiKhoan.NGUOI_DUNG,
+                com.realestates.backend.auth.domain.TrangThaiTaiKhoan.HOAT_DONG, true, 0L);
+        Mockito.when(permMock.phanGiaiPrincipalTuyChonChoYeuCauCongKhai(Mockito.any()))
+                .thenReturn(Optional.of(principal));
+        GoiYApplicationService apiInstanceB = new GoiYApplicationService(
+                permMock, kiemTraTinAdapter, diemGoiYRepository, null, leaseRepository,
+                new ThuatToanTinhDiemGoiY(), fixedClock, new java.util.Random(1)
+        );
+        var fallbackRes = apiInstanceB.layGoiY("cookie", new com.realestates.backend.recommendation.dto.GoiYQueryRequest(
+                null, null, null, null, null, null, null, 10));
+        assertEquals(near, fallbackRes.goiYTuNhien().getFirst().tinId());
+
+        // Worker B chạy thành công ở thời điểm sau -> xóa last_failed_at và API đọc lại điểm nền
+        Clock laterClock = Clock.fixed(now.plusSeconds(10), ZoneOffset.UTC);
+        JobTinhDiemGoiYNenService workerB = new JobTinhDiemGoiYNenService(
+                leaseRepository, lichSuXemRepository, diemGoiYRepository, kiemTraTinAdapter,
+                thuatToanTinhDiem, laterClock, "worker-B", Duration.ofMinutes(2), 3, 0L
+        );
+        assertTrue(workerB.chayJobMoiPhut().thanhCong());
+        assertFalse(leaseRepository.isFallbackActive(JobTinhDiemGoiYNenService.TEN_JOB));
+    }
+
+    @Test
+    @DisplayName("Review Điểm 4: Lỗi kho lease khi lấy lease được retry và kích hoạt fallback dùng chung")
+    void testLoiKhoLeaseKhiLayLease_RetryVaBatFallback() {
+        com.realestates.backend.recommendation.domain.JobLeaseRepository brokenLeaseRepo =
+                Mockito.mock(com.realestates.backend.recommendation.domain.JobLeaseRepository.class);
+        Mockito.when(brokenLeaseRepo.acquireLeaseToken(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()))
+                .thenThrow(new RuntimeException("Connection refused"));
+
+        JobTinhDiemGoiYNenService jobService = new JobTinhDiemGoiYNenService(
+                brokenLeaseRepo, lichSuXemRepository, diemGoiYRepository, kiemTraTinAdapter,
+                thuatToanTinhDiem, fixedClock, "worker-lease-err", Duration.ofMinutes(2), 3, 0L
+        );
+
+        var res = jobService.chayJobMoiPhut();
+        assertFalse(res.thanhCong());
+        assertEquals(3, res.soLanRetry());
+        assertTrue(res.daKichHoatFallback());
+        assertTrue(jobService.isDangKichHoatFallback());
+        Mockito.verify(brokenLeaseRepo, Mockito.times(3))
+                .acquireLeaseToken(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(brokenLeaseRepo).recordAcquireFailure(
+                Mockito.eq(JobTinhDiemGoiYNenService.TEN_JOB), Mockito.eq("worker-lease-err"), Mockito.eq(now));
+    }
+
+    @Test
+    @DisplayName("Review Điểm 5: Lỗi hoặc false khi nhả lease sau khi ghi điểm không kích hoạt retry ghi lại điểm")
+    void testNhaLeaseThatBaiHoacFalse_KhongRetryGhiLaiDiem() {
+        UUID userId = UUID.randomUUID();
+        UUID tinId = UUID.randomUUID();
+        kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(
+                tinId, UUID.randomUUID(), "Căn hộ Q1", "Mô tả", "ban", "can_ho",
+                new BigDecimal("2000000000"), "vnd_tong", new BigDecimal("2000000000"),
+                BigDecimal.ZERO, new BigDecimal("50"), "Địa chỉ", "Quan 1",
+                ViTriToaDo.TOA_DO_MAC_DINH_TPHCM, now, null, "da_duyet", "hoat_dong", false
+        ));
+        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), userId, tinId, now.minusSeconds(20)));
+
+        com.realestates.backend.recommendation.domain.DiemGoiYRepository spyDiemRepo = Mockito.spy(diemGoiYRepository);
+        com.realestates.backend.recommendation.domain.JobLeaseRepository leaseThrowOnRelease =
+                new InMemoryJobLeaseRepository() {
+                    @Override
+                    public boolean releaseLeaseWithToken(String jobName, String leaseToken, Instant n) {
+                        throw new RuntimeException("Release exception");
+                    }
+                };
+
+        JobTinhDiemGoiYNenService jobThrow = new JobTinhDiemGoiYNenService(
+                leaseThrowOnRelease, lichSuXemRepository, spyDiemRepo, kiemTraTinAdapter,
+                thuatToanTinhDiem, fixedClock, "worker-rel-throw", Duration.ofMinutes(2), 3, 0L
+        );
+        var resThrow = jobThrow.chayJobMoiPhut();
+        assertTrue(resThrow.thanhCong());
+        assertEquals(0, resThrow.soLanRetry());
+        Mockito.verify(spyDiemRepo, Mockito.times(1)).saveAll(Mockito.any());
+
+        com.realestates.backend.recommendation.domain.JobLeaseRepository leaseFalseOnRelease =
+                new InMemoryJobLeaseRepository() {
+                    @Override
+                    public boolean releaseLeaseWithToken(String jobName, String leaseToken, Instant n) {
+                        return false;
+                    }
+                };
+        JobTinhDiemGoiYNenService jobFalse = new JobTinhDiemGoiYNenService(
+                leaseFalseOnRelease, lichSuXemRepository, spyDiemRepo, kiemTraTinAdapter,
+                thuatToanTinhDiem, fixedClock, "worker-rel-false", Duration.ofMinutes(2), 3, 0L
+        );
+        var resFalse = jobFalse.chayJobMoiPhut();
+        assertTrue(resFalse.thanhCong());
+        assertEquals(0, resFalse.soLanRetry());
+        Mockito.verify(spyDiemRepo, Mockito.times(2)).saveAll(Mockito.any());
+    }
 }

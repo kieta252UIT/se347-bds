@@ -4,6 +4,7 @@ import com.realestates.backend.auth.application.CurrentPermissionAndCsrfService;
 import com.realestates.backend.auth.domain.PrincipalPhienHienTai;
 import com.realestates.backend.recommendation.domain.DiemGoiY;
 import com.realestates.backend.recommendation.domain.DiemGoiYRepository;
+import com.realestates.backend.recommendation.domain.JobLeaseRepository;
 import com.realestates.backend.recommendation.domain.TieuChiGoiY;
 import com.realestates.backend.recommendation.domain.ViTriToaDo;
 import com.realestates.backend.recommendation.dto.GoiYQueryRequest;
@@ -39,6 +40,7 @@ public class GoiYApplicationService {
     private final KiemTraTinChoGoiYPort kiemTraTinPort;
     private final DiemGoiYRepository diemGoiYRepository;
     private final TrangThaiJobGoiYPort trangThaiJobPort;
+    private final JobLeaseRepository jobLeaseRepository;
     private final ThuatToanTinhDiemGoiY thuatToanTinhDiem;
     private final Clock clock;
     private final Random random;
@@ -48,17 +50,28 @@ public class GoiYApplicationService {
             CurrentPermissionAndCsrfService permissionAndCsrfService,
             KiemTraTinChoGoiYPort kiemTraTinPort,
             DiemGoiYRepository diemGoiYRepository,
-            @Autowired(required = false) TrangThaiJobGoiYPort trangThaiJobPort
+            @Autowired(required = false) TrangThaiJobGoiYPort trangThaiJobPort,
+            @Autowired(required = false) JobLeaseRepository jobLeaseRepository
     ) {
         this(
                 permissionAndCsrfService,
                 kiemTraTinPort,
                 diemGoiYRepository,
                 trangThaiJobPort,
+                jobLeaseRepository,
                 new ThuatToanTinhDiemGoiY(),
                 Clock.systemUTC(),
                 new Random()
         );
+    }
+
+    public GoiYApplicationService(
+            CurrentPermissionAndCsrfService permissionAndCsrfService,
+            KiemTraTinChoGoiYPort kiemTraTinPort,
+            DiemGoiYRepository diemGoiYRepository,
+            TrangThaiJobGoiYPort trangThaiJobPort
+    ) {
+        this(permissionAndCsrfService, kiemTraTinPort, diemGoiYRepository, trangThaiJobPort, null);
     }
 
     public GoiYApplicationService(
@@ -97,10 +110,33 @@ public class GoiYApplicationService {
             Clock clock,
             Random random
     ) {
+        this(
+                permissionAndCsrfService,
+                kiemTraTinPort,
+                diemGoiYRepository,
+                trangThaiJobPort,
+                null,
+                thuatToanTinhDiem,
+                clock,
+                random
+        );
+    }
+
+    public GoiYApplicationService(
+            CurrentPermissionAndCsrfService permissionAndCsrfService,
+            KiemTraTinChoGoiYPort kiemTraTinPort,
+            DiemGoiYRepository diemGoiYRepository,
+            TrangThaiJobGoiYPort trangThaiJobPort,
+            JobLeaseRepository jobLeaseRepository,
+            ThuatToanTinhDiemGoiY thuatToanTinhDiem,
+            Clock clock,
+            Random random
+    ) {
         this.permissionAndCsrfService = Objects.requireNonNull(permissionAndCsrfService, "permissionAndCsrfService không được null");
         this.kiemTraTinPort = Objects.requireNonNull(kiemTraTinPort, "kiemTraTinPort không được null");
         this.diemGoiYRepository = Objects.requireNonNull(diemGoiYRepository, "diemGoiYRepository không được null");
         this.trangThaiJobPort = trangThaiJobPort;
+        this.jobLeaseRepository = jobLeaseRepository;
         this.thuatToanTinhDiem = Objects.requireNonNull(thuatToanTinhDiem, "thuatToanTinhDiem không được null");
         this.clock = Objects.requireNonNull(clock, "clock không được null");
         this.random = Objects.requireNonNull(random, "random không được null");
@@ -298,8 +334,9 @@ public class GoiYApplicationService {
         if (taiKhoanId == null) {
             return Collections.emptyMap();
         }
-        // AC-03.3: Nếu Job nền đang ở trạng thái lỗi / Fallback -> kích hoạt Fallback hợp lệ "Gần trước, mới sau"
-        if (trangThaiJobPort != null && trangThaiJobPort.isDangKichHoatFallback()) {
+        // AC-03.3: Nếu Job nền đang ở trạng thái lỗi / Fallback (trên instance hoặc trong kho dùng chung) -> kích hoạt Fallback hợp lệ "Gần trước, mới sau"
+        if ((trangThaiJobPort != null && trangThaiJobPort.isDangKichHoatFallback())
+                || (jobLeaseRepository != null && jobLeaseRepository.isFallbackActive(JobTinhDiemGoiYNenService.TEN_JOB))) {
             return Collections.emptyMap();
         }
         try {

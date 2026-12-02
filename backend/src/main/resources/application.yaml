@@ -16,6 +16,7 @@ spring:
     create-schemas: true
     clean-disabled: true
     baseline-on-migrate: false
+    out-of-order: ${FLYWAY_OUT_OF_ORDER:true}
     validate-on-migrate: true
     validate-migration-naming: true
   jpa:
@@ -77,3 +78,4 @@ supabase:
   auth-connect-timeout-ms: ${SUPABASE_AUTH_CONNECT_TIMEOUT_MS:3000}
   auth-read-timeout-ms: ${SUPABASE_AUTH_READ_TIMEOUT_MS:10000}
   storage-bucket: ${SUPABASE_STORAGE_BUCKET:anh-tin}
+  report-storage-bucket: ${SUPABASE_REPORT_STORAGE_BUCKET:anh-bang-chung}
