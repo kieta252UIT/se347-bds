@@ -141,6 +141,70 @@ class PostgreSqlJobLeaseFencingTests {
     }
 
     @Test
+    void lateCommittedViewAfterJobAdvancedCheckpointIsStillPickedUp() throws Exception {
+        String jobName = "tinh_diem_goi_y";
+        UUID userId = insertAccount("late-commit-user");
+        UUID tinId = insertListing(userId);
+        Instant t1 = Instant.parse("2026-11-24T10:00:00Z");
+        Instant t2 = t1.plusSeconds(60);
+        Instant t3 = t2.plusSeconds(60);
+
+        CountDownLatch viewInserted = new CountDownLatch(1);
+        CountDownLatch jobAdvancedCheckpoint = new CountDownLatch(1);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+
+        Thread viewTxThread = new Thread(() -> {
+            try {
+                new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                    lichSuXemRepository.save(LichSuXem.taoMoi(userId, tinId, t1));
+                    viewInserted.countDown();
+                    try {
+                        if (!jobAdvancedCheckpoint.await(10, TimeUnit.SECONDS)) {
+                            throw new IllegalStateException("Timed out waiting for job checkpoint");
+                        }
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(ex);
+                    }
+                });
+            } catch (Throwable ex) {
+                failure.set(ex);
+                viewInserted.countDown();
+            }
+        });
+
+        try {
+            jdbc.update("DELETE FROM se214.job_lease WHERE job_name = ?", jobName);
+            viewTxThread.start();
+            assertThat(viewInserted.await(10, TimeUnit.SECONDS)).isTrue();
+
+            JobTinhDiemGoiYNenService jobAtT2 = new JobTinhDiemGoiYNenService(
+                    leaseRepository, lichSuXemRepository, diemGoiYRepository, kiemTraTinPort,
+                    new ThuatToanTinhDiemGoiY(), Clock.fixed(t2, ZoneOffset.UTC), "worker-t2");
+            var resT2 = jobAtT2.chayJobTinhDiemNen(Duration.ofMinutes(5));
+            assertThat(resT2.thanhCong()).isTrue();
+            assertThat(resT2.soUserDaTinh()).isZero();
+            assertThat(leaseRepository.findLastProcessedAt(jobName)).contains(t2);
+
+            jobAdvancedCheckpoint.countDown();
+            viewTxThread.join(10000);
+            if (failure.get() != null) {
+                throw new AssertionError("View transaction failed", failure.get());
+            }
+
+            JobTinhDiemGoiYNenService jobAtT3 = new JobTinhDiemGoiYNenService(
+                    leaseRepository, lichSuXemRepository, diemGoiYRepository, kiemTraTinPort,
+                    new ThuatToanTinhDiemGoiY(), Clock.fixed(t3, ZoneOffset.UTC), "worker-t3");
+            var resT3 = jobAtT3.chayJobTinhDiemNen(Duration.ofMinutes(5));
+            assertThat(resT3.thanhCong()).isTrue();
+            assertThat(resT3.soUserDaTinh()).isEqualTo(1);
+            assertThat(diemGoiYRepository.findByTaiKhoanIdAndTinId(userId, tinId)).isPresent();
+        } finally {
+            cleanup(jobName, userId, tinId);
+        }
+    }
+
+    @Test
     void newWorkerReadsCheckpointAfterRestartAndProcessesInteractionsOlderThan5Minutes() {
         UUID userId = insertAccount("restart-user");
         UUID tinId = insertListing(userId);

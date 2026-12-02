@@ -127,7 +127,13 @@ public class JobTinhDiemGoiYNenService {
                 tuThoiDiem = mocQuetHienTai.minus(cuaSoCapNhatTuongTac != null ? cuaSoCapNhatTuongTac : Duration.ofMinutes(5));
             }
 
-            List<UUID> danhSachUserId = lichSuXemRepository.findTaiKhoanCoTuongTacTrongKhoang(tuThoiDiem, mocQuetHienTai);
+            Map<UUID, Long> taiKhoanCanTinh = lichSuXemRepository.findTaiKhoanCanTinhDiem();
+            List<UUID> danhSachUserId;
+            if (mocXuLyCuOpt.isPresent() && !taiKhoanCanTinh.isEmpty()) {
+                danhSachUserId = List.copyOf(taiKhoanCanTinh.keySet());
+            } else {
+                danhSachUserId = lichSuXemRepository.findTaiKhoanCoTuongTacTrongKhoang(tuThoiDiem, mocQuetHienTai);
+            }
 
             if (danhSachUserId.isEmpty()) {
                 boolean checkpointed = jobLeaseRepository.executeWithValidLease(TEN_JOB, activeToken, clock.instant(),
@@ -165,13 +171,14 @@ public class JobTinhDiemGoiYNenService {
                 tatCaDiemMoi.addAll(danhSachDiemMoi);
             }
 
-            // Khóa dòng lease, xác thực fencing token, ghi điểm và checkpoint trong cùng giao dịch.
+            // Khóa dòng lease, xác thực fencing token, ghi điểm, xác nhận đã xử lý và checkpoint trong cùng giao dịch.
             boolean ghiThanhCong = jobLeaseRepository.executeWithValidLease(
                     TEN_JOB,
                     activeToken,
                     clock.instant(),
                     () -> {
                         diemGoiYRepository.saveAll(tatCaDiemMoi);
+                        lichSuXemRepository.xacNhanDaTinhDiem(taiKhoanCanTinh);
                         if (!jobLeaseRepository.updateLastProcessedAtWithToken(TEN_JOB, activeToken, mocQuetHienTai)) {
                             throw new IllegalStateException("Không thể cập nhật checkpoint với lease token hiện tại");
                         }

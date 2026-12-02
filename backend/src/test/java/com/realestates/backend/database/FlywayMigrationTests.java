@@ -65,21 +65,28 @@ class FlywayMigrationTests {
         assertThat(names).contains("tai_khoan", "phien_xac_thuc", "tin_bat_dong_san",
                 "phien_ban_tin", "anh_tin", "han_muc_thang", "yeu_thich_tin", "goi_day_tin",
                 "su_kien_goi", "bao_cao_vi_pham", "yeu_cau_ghi", "nhat_ky_kiem_toan",
-                "diem_goi_y", "lich_su_xem", "job_lease");
-        assertThat(names).hasSizeGreaterThanOrEqualTo(15);
+                "anh_bang_chung", "thong_bao", "su_kien_vi_pham", "yeu_cau_khoa_tai_khoan",
+                "vi_dien_tu", "giao_dich_vi", "lan_mua_goi",
+                "diem_goi_y", "lich_su_xem", "goi_y_tai_khoan_can_tinh", "job_lease");
+        assertThat(names).hasSizeGreaterThanOrEqualTo(23);
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='1' AND success"))
                 .isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='2' AND success"))
                 .isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='3' AND success"))
                 .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='4' AND success"))
+                .isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='5' AND success"))
                 .isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='6' AND success"))
                 .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='7' AND success"))
+                .isEqualTo(1);
         assertThat(count("""
                 SELECT count(*) FROM (VALUES
                     (has_table_privilege('se214_runtime','se214.lich_su_xem','INSERT')),
+                    (has_table_privilege('se214_runtime','se214.goi_y_tai_khoan_can_tinh','INSERT')),
                     (has_table_privilege('se214_runtime','se214.diem_goi_y','SELECT')),
                     (has_table_privilege('se214_runtime','se214.diem_goi_y','INSERT')),
                     (has_table_privilege('se214_runtime','se214.job_lease','UPDATE')),
@@ -88,7 +95,7 @@ class FlywayMigrationTests {
                     (has_table_privilege('se214_runtime','se214.goi_day_tin','INSERT')),
                     (has_table_privilege('se214_runtime','se214.anh_bang_chung','INSERT'))
                 ) AS runtime_grants(ok) WHERE ok
-                """)).isEqualTo(8);
+                """)).isEqualTo(9);
         assertThat(db.flyway().validateWithResult().validationSuccessful).isTrue();
     }
 
@@ -165,6 +172,57 @@ class FlywayMigrationTests {
                 "ALTER TABLE se214.tai_khoan ADD COLUMN test_upgrade_marker integer NOT NULL DEFAULT 7;");
         assertThat(db.flyway(location).migrate().migrationsExecuted).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.tai_khoan WHERE test_upgrade_marker=7")).isEqualTo(1);
+    }
+
+    @Test
+    void upgradeFromPreV6WithExistingLeasePreservesRowAndValidates() throws Exception {
+        db.resetSchema();
+        copyMigration("V1__khoi_tao_schema_sprint_1.sql");
+        copyMigration("V2__thiet_ke_goi_y_va_job_lease.sql");
+        copyMigration("V3__bao_cao_vi_pham_yeu_cau_khoa_va_quan_tri.sql");
+        copyMigration("V4__vi_dien_tu_so_giao_dich_va_lan_mua_goi.sql");
+        copyMigration("V5__them_fencing_token_cho_job_lease.sql");
+        String location = "filesystem:" + temporaryMigrations.toAbsolutePath().toString().replace('\\', '/');
+        assertThat(db.flyway(location).migrate().migrationsExecuted).isEqualTo(5);
+
+        execute("INSERT INTO se214.job_lease(job_name, locked_by, lease_until, fencing_token) "
+                + "VALUES ('tinh_diem_goi_y', 'worker-cu', CURRENT_TIMESTAMP, 5)");
+
+        copyMigration("V6__them_last_processed_at_cho_job_lease.sql");
+        copyMigration("V7__them_trang_thai_can_tinh_goi_y.sql");
+        assertThat(db.flyway(location).migrate().migrationsExecuted).isEqualTo(2);
+        assertThat(db.flyway(location).validateWithResult().validationSuccessful).isTrue();
+        assertThat(count("SELECT count(*) FROM se214.job_lease "
+                + "WHERE job_name='tinh_diem_goi_y' AND locked_by='worker-cu' AND fencing_token=5")).isEqualTo(1);
+    }
+
+    @Test
+    void v3AndV4ConstraintsProtectReportsEvidenceAndWallet() throws Exception {
+        UUID owner = createAccount();
+        UUID reporter = createAccount();
+        Listing listing = createListing(owner);
+
+        // Hạn chế V3: gui_bao_cao thiếu ket_qua_json bị CHECK từ chối, tao_tai_khoan_quan_tri hợp lệ được phép
+        execute("INSERT INTO se214.yeu_cau_ghi(id,tai_khoan_id,loai_thao_tac,ma_y_dinh,du_lieu_bam,trang_thai_xu_ly,provider_user_id) "
+                + "VALUES ('" + UUID.randomUUID() + "','" + owner + "','tao_tai_khoan_quan_tri','key-ad-2','hash-3','can_thu_hoi_provider','" + UUID.randomUUID() + "')");
+        reject("23514", "INSERT INTO se214.yeu_cau_ghi(id,tai_khoan_id,loai_thao_tac,ma_y_dinh,du_lieu_bam,trang_thai_xu_ly) "
+                + "VALUES ('" + UUID.randomUUID() + "','" + reporter + "','gui_bao_cao','key-bc-bad','hash-bad','hoan_tat')");
+
+        // Chèn báo cáo và ảnh bằng chứng hợp lệ (JPEG 10MB, PNG, WebP)
+        UUID reportId = UUID.randomUUID();
+        execute("INSERT INTO se214.bao_cao_vi_pham(id,tin_id,nguoi_gui_id,phien_ban_tham_chieu_id,ly_do,mo_ta,trang_thai) "
+                + "VALUES ('" + reportId + "','" + listing.id() + "','" + reporter + "','" + listing.version() + "','Tin giả','Mô tả chi tiết','cho_xu_ly')");
+        UUID evidenceId = UUID.randomUUID();
+        execute("INSERT INTO se214.anh_bang_chung(id,nguoi_tai_id,bao_cao_id,khoa_tep_goc,mime_type,kich_thuoc_byte,thu_tu,trang_thai) "
+                + "VALUES ('" + evidenceId + "','" + reporter + "','" + reportId + "','ev-1.jpg','image/jpeg',10000000,1,'da_gan')");
+        reject("23514", "UPDATE se214.anh_bang_chung SET kich_thuoc_byte=10000001 WHERE id='" + evidenceId + "'");
+        reject("23514", "UPDATE se214.anh_bang_chung SET thu_tu=6 WHERE id='" + evidenceId + "'");
+        reject("23514", "UPDATE se214.anh_bang_chung SET mime_type='application/pdf' WHERE id='" + evidenceId + "'");
+
+        // Ràng buộc V4: chặn âm số dư ví
+        UUID walletId = UUID.randomUUID();
+        execute("INSERT INTO se214.vi_dien_tu(id,tai_khoan_id,so_du_vnd) VALUES ('" + walletId + "','" + owner + "',500000)");
+        reject("23514", "UPDATE se214.vi_dien_tu SET so_du_vnd=-1 WHERE id='" + walletId + "'");
     }
 
     @Test
