@@ -499,4 +499,124 @@ class QuanLyGoiDayTinApplicationServiceTest {
                 ))
         );
     }
+
+    @Test
+    @DisplayName("Review Điểm 4: Seed xen giữa lúc đọc ví và lúc trừ tiền ở chế độ in-memory vẫn giữ số dư cuối cùng 551000")
+    void testSeedXenGiuaLucMuaTrongInMemoryVanNhatQuan551000() {
+        viDienTuService.khoiTaoSoDuThuNhatQuan(chuId, new BigDecimal("500000"), "Khởi tạo ví 500k");
+
+        InMemoryKiemTraTinAdapter interleavedAdapter = new InMemoryKiemTraTinAdapter(Optional.empty()) {
+            private boolean daSeedXenGiua = false;
+
+            @Override
+            public Optional<ThongTinTinKiemTra> khoaVaDocThongTinTin(UUID id) {
+                Optional<ThongTinTinKiemTra> result = super.khoaVaDocThongTinTin(id);
+                if (!daSeedXenGiua) {
+                    daSeedXenGiua = true;
+                    // Giả lập luồng seed cộng 100000 ngay sau khi lockedViRef đọc 500000 và trước thucThiTrongKhoaTaiKhoan
+                    Thread seedThread = new Thread(() ->
+                            viDienTuService.khoiTaoSoDuThuNhatQuan(chuId, new BigDecimal("100000"), "Seed xen giữa 100k")
+                    );
+                    seedThread.start();
+                    try {
+                        seedThread.join(5000);
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(ex);
+                    }
+                }
+                return result;
+            }
+        };
+        interleavedAdapter.mockTin(tinId, chuId, "da_duyet");
+
+        QuanLyGoiDayTinApplicationService interleavedService = new QuanLyGoiDayTinApplicationService(
+                permissionService,
+                taiKhoanRepository,
+                interleavedAdapter,
+                viDienTuRepository,
+                giaoDichViRepository,
+                goiDayTinRepository,
+                lanMuaGoiRepository,
+                fixedClock
+        );
+
+        KetQuaMuaGoiResponse response = interleavedService.muaGoi(
+                cookieChinhChu,
+                tinId,
+                "INTENT_INTERLEAVED_SEED",
+                new YeuCauMuaGoiRequest("7_ngay", null, false)
+        );
+
+        assertEquals(0, new BigDecimal("551000").compareTo(response.soDuConLaiVnd()));
+        ViDienTu viCuoi = viDienTuRepository.findByTaiKhoanId(chuId).orElseThrow();
+        assertEquals(0, new BigDecimal("551000").compareTo(viCuoi.soDuVnd()));
+        assertTrue(viDienTuService.kiemToanNhatQuanSoDu(viCuoi.id()));
+    }
+
+    @Test
+    @DisplayName("Review Điểm 2: Replay snapshot thiếu trangThaiGoi khi gói đã hết hạn vẫn khôi phục dang_hoat_dong từ lịch sử và báo lỗi nếu thiếu dữ liệu")
+    void testReplaySnapshotThieuTrangThaiGoiKhiGoiDaHetHan() {
+        viDienTuService.khoiTaoSoDuThuNhatQuan(chuId, new BigDecimal("500000"), "Khởi tạo ví 500k");
+
+        KetQuaMuaGoiResponse lanDau = goiDayTinService.muaGoi(
+                cookieChinhChu,
+                tinId,
+                "INTENT_PARTIAL_SNAPSHOT",
+                new YeuCauMuaGoiRequest("7_ngay", null, false)
+        );
+
+        ViDienTu vi = viDienTuRepository.findByTaiKhoanId(chuId).orElseThrow();
+        GiaoDichVi gdGoc = giaoDichViRepository.findByViIdAndLoaiAndMaYDinh(
+                vi.id(), "mua_goi", "INTENT_PARTIAL_SNAPSHOT"
+        ).orElseThrow();
+
+        // Lưu lại snapshot thiếu trangThaiGoi và hetHanLuc
+        String snapshotThieuTruong = "{\"thanhCong\":true,\"thongDiep\":\"Mua và kích hoạt gói đẩy tin thành công\","
+                + "\"giaoDichId\":\"" + gdGoc.id() + "\",\"soDuSauVnd\":\"451000\"}";
+        giaoDichViRepository.save(new GiaoDichVi(
+                gdGoc.id(), gdGoc.viId(), gdGoc.loai(), gdGoc.trangThai(), gdGoc.chieuBienDong(),
+                gdGoc.soTien(), gdGoc.soDuTruoc(), gdGoc.soDuSau(), gdGoc.maYDinh(), gdGoc.duLieuBam(),
+                snapshotThieuTruong, gdGoc.giaoDichGocId(), gdGoc.maThuTienCong(),
+                gdGoc.thoiDiemGhiNhan(), gdGoc.ghiChu()
+        ));
+
+        // Đánh dấu gói đã hết hạn sau lần mua đầu
+        GoiDayTin goiHienTai = goiDayTinRepository.findById(lanDau.goi().id()).orElseThrow();
+        goiDayTinRepository.save(goiHienTai.chuyenHetHan());
+
+        KetQuaMuaGoiResponse replay = goiDayTinService.muaGoi(
+                cookieChinhChu,
+                tinId,
+                "INTENT_PARTIAL_SNAPSHOT",
+                new YeuCauMuaGoiRequest("7_ngay", null, false)
+        );
+
+        assertEquals("dang_hoat_dong", replay.goi().trangThai());
+        assertEquals(lanDau.lanMuaId(), replay.lanMuaId());
+        assertEquals(lanDau.goi().id(), replay.goi().id());
+        assertEquals(lanDau.goi().hetHanLuc(), replay.goi().hetHanLuc());
+
+        // Khi mất cả dữ liệu lịch sử lan_mua_goi lẫn trường trong snapshot -> báo lỗi rõ ràng
+        InMemoryLanMuaGoiRepository emptyLanMuaRepo = new InMemoryLanMuaGoiRepository();
+        QuanLyGoiDayTinApplicationService serviceThieuLichSu = new QuanLyGoiDayTinApplicationService(
+                permissionService,
+                taiKhoanRepository,
+                kiemTraTinAdapter,
+                viDienTuRepository,
+                giaoDichViRepository,
+                goiDayTinRepository,
+                emptyLanMuaRepo,
+                fixedClock
+        );
+        assertThrows(
+                IllegalStateException.class,
+                () -> serviceThieuLichSu.muaGoi(
+                        cookieChinhChu,
+                        tinId,
+                        "INTENT_PARTIAL_SNAPSHOT",
+                        new YeuCauMuaGoiRequest("7_ngay", null, false)
+                )
+        );
+    }
 }

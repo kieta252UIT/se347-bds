@@ -323,21 +323,26 @@ class WalletPackageControllerMockMvcTest {
                     .andExpect(jsonPath("$.maLoi").value("KHONG_TIM_THAY"));
         }
 
-        // Gửi body có maYDinh nhưng thiếu header Idempotency-Key -> 400 DU_LIEU_KHONG_HOP_LE, ví/sổ/gói giữ nguyên
+        // Gửi body có maYDinh nhưng thiếu header Idempotency-Key (kể cả có path parameter ở cuối URL) -> 400 DU_LIEU_KHONG_HOP_LE, ví/sổ/gói giữ nguyên
         var walletBefore = viDienTuRepository.findByTaiKhoanId(ownerId).orElseThrow();
         int ledgerSizeBefore = giaoDichViRepository.findByViId(walletBefore.id()).size();
 
-        mockMvc.perform(post("/api/listings/" + listingId + "/boost-purchases")
-                        .header(HttpHeaders.ORIGIN, ORIGIN)
-                        .header(AuthSessionCookieConfig.CSRF_HEADER_NAME, csrfToken)
-                        .cookie(
-                                new Cookie("__Host-se214_session", rawSessionCookie),
-                                new Cookie("__Host-se214_csrf", csrfToken)
-                        )
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"maGoi\":\"7_ngay\",\"maYDinh\":\"BODY_ONLY_INTENT\",\"dongYCongDon\":false}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.maLoi").value("DU_LIEU_KHONG_HOP_LE"));
+        for (String path : List.of(
+                "/api/listings/" + listingId + "/boost-purchases",
+                "/api/listings/" + listingId + "/boost-purchases;matrix=1"
+        )) {
+            mockMvc.perform(post(path)
+                            .header(HttpHeaders.ORIGIN, ORIGIN)
+                            .header(AuthSessionCookieConfig.CSRF_HEADER_NAME, csrfToken)
+                            .cookie(
+                                    new Cookie("__Host-se214_session", rawSessionCookie),
+                                    new Cookie("__Host-se214_csrf", csrfToken)
+                            )
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"maGoi\":\"7_ngay\",\"maYDinh\":\"BODY_ONLY_INTENT\",\"dongYCongDon\":false}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.maLoi").value("DU_LIEU_KHONG_HOP_LE"));
+        }
 
         var walletAfter = viDienTuRepository.findByTaiKhoanId(ownerId).orElseThrow();
         org.assertj.core.api.Assertions.assertThat(walletAfter.soDuVnd()).isEqualByComparingTo("500000");

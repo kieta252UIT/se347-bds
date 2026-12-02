@@ -3,21 +3,30 @@ package com.realestates.backend.database;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.realestates.backend.wallet.domain.GiaoDichVi;
-import com.realestates.backend.wallet.domain.GoiDayTin;
-import com.realestates.backend.wallet.domain.LanMuaGoi;
+import com.realestates.backend.auth.application.CurrentPermissionAndCsrfService;
+import com.realestates.backend.auth.domain.PhienXacThuc;
+import com.realestates.backend.auth.infrastructure.DefaultAuthBrowserSessionLifecycleAdapter;
+import com.realestates.backend.auth.infrastructure.PostgreSqlPhienXacThucRepository;
+import com.realestates.backend.auth.infrastructure.PostgreSqlTaiKhoanRepository;
+import com.realestates.backend.wallet.application.QuanLyGoiDayTinApplicationService;
 import com.realestates.backend.wallet.domain.ViDienTu;
+import com.realestates.backend.wallet.dto.KetQuaMuaGoiResponse;
+import com.realestates.backend.wallet.dto.YeuCauMuaGoiRequest;
 import com.realestates.backend.wallet.infrastructure.PostgreSqlGiaoDichViRepository;
 import com.realestates.backend.wallet.infrastructure.PostgreSqlGoiDayTinRepository;
+import com.realestates.backend.wallet.infrastructure.PostgreSqlKiemTraTinAdapter;
 import com.realestates.backend.wallet.infrastructure.PostgreSqlLanMuaGoiRepository;
 import com.realestates.backend.wallet.infrastructure.PostgreSqlViDienTuRepository;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
-import java.time.Duration;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
@@ -385,37 +394,79 @@ class FlywayMigrationTests {
         ensureRuntimeRole();
         applyRuntimeGrants();
         UUID owner = createAccount();
+        execute("UPDATE se214.tai_khoan SET email_da_xac_minh=true WHERE id='" + owner + "'");
         Listing listing = createListing(owner);
-        Instant now = Instant.parse("2026-11-29T10:00:00Z");
+        execute("UPDATE se214.tin_bat_dong_san SET trang_thai='da_duyet' WHERE id='" + listing.id() + "'");
+        Instant now = Instant.now();
 
+        KetQuaMuaGoiResponse ketQua;
         try (var connection = db.connect()) {
-            JdbcTemplate runtimeJdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+            SingleConnectionDataSource runtimeDataSource = new SingleConnectionDataSource(connection, true);
+            JdbcTemplate runtimeJdbc = new JdbcTemplate(runtimeDataSource);
+            PostgreSqlTaiKhoanRepository tkRepo = new PostgreSqlTaiKhoanRepository(runtimeJdbc);
+            PostgreSqlPhienXacThucRepository phienRepo = new PostgreSqlPhienXacThucRepository(runtimeJdbc);
+            DefaultAuthBrowserSessionLifecycleAdapter sessionLifecycle = new DefaultAuthBrowserSessionLifecycleAdapter(
+                    "TEST_CSRF_HMAC_SECRET_KEY_32_BYTES_MINIMUM",
+                    phienRepo
+            );
+            CurrentPermissionAndCsrfService permissionService = new CurrentPermissionAndCsrfService(
+                    tkRepo,
+                    phienRepo,
+                    sessionLifecycle,
+                    List.of("https://localhost")
+            );
+            PostgreSqlKiemTraTinAdapter tinAdapter = new PostgreSqlKiemTraTinAdapter(runtimeJdbc);
             PostgreSqlViDienTuRepository viRepo = new PostgreSqlViDienTuRepository(runtimeJdbc);
             PostgreSqlGiaoDichViRepository gdRepo = new PostgreSqlGiaoDichViRepository(runtimeJdbc);
             PostgreSqlGoiDayTinRepository goiRepo = new PostgreSqlGoiDayTinRepository(runtimeJdbc);
             PostgreSqlLanMuaGoiRepository lanMuaRepo = new PostgreSqlLanMuaGoiRepository(runtimeJdbc);
+            QuanLyGoiDayTinApplicationService service = new QuanLyGoiDayTinApplicationService(
+                    permissionService,
+                    tkRepo,
+                    tinAdapter,
+                    viRepo,
+                    gdRepo,
+                    goiRepo,
+                    lanMuaRepo,
+                    Clock.fixed(now, ZoneOffset.UTC)
+            );
+
+            String rawCookie = sessionLifecycle.generateRawSessionCookie();
+            phienRepo.save(PhienXacThuc.taoPhienMoi(
+                    UUID.randomUUID(),
+                    owner,
+                    sessionLifecycle.hashSessionCookie(rawCookie),
+                    0L,
+                    now,
+                    UUID.randomUUID(),
+                    "acc".getBytes(StandardCharsets.UTF_8),
+                    "ref".getBytes(StandardCharsets.UTF_8),
+                    now.plusSeconds(3600),
+                    "v1"
+            ));
+            ViDienTu vi = viRepo.createIfAbsent(owner).congTien(new BigDecimal("500000"), now);
+            viRepo.save(vi);
 
             runtimeJdbc.execute("SET ROLE se214_runtime");
             try {
-                ViDienTu vi = viRepo.createIfAbsent(owner).congTien(new BigDecimal("500000"), now);
-                viRepo.save(vi);
-                ViDienTu viSauMua = vi.truTien(new BigDecimal("49000"), now);
-                GiaoDichVi gd = gdRepo.save(GiaoDichVi.taoButToanTruTienCoSnapshot(
-                        UUID.randomUUID(), vi.id(), "mua_goi", new BigDecimal("49000"),
-                        new BigDecimal("500000"), viSauMua.soDuVnd(), "RUNTIME_SMOKE_" + owner,
-                        "hash", "{\"thanhCong\":true}", "Smoke mua gói se214_runtime", now));
-                GoiDayTin goi = goiRepo.save(GoiDayTin.taoMoiDangHoatDong(listing.id(), Duration.ofDays(7), now));
-                viRepo.save(viSauMua);
-                lanMuaRepo.save(new LanMuaGoi(UUID.randomUUID(), goi.id(), gd.id(), new BigDecimal("49000"), Duration.ofDays(7), now));
-                goiRepo.ghiSuKienGoi(goi.id(), owner, "mua_moi", Duration.ZERO, Duration.ofDays(7), now);
+                ketQua = service.muaGoi(
+                        rawCookie,
+                        listing.id(),
+                        "RUNTIME_SMOKE_" + owner,
+                        new YeuCauMuaGoiRequest("7_ngay", null, false)
+                );
             } finally {
                 runtimeJdbc.execute("RESET ROLE");
             }
         }
 
+        assertThat(ketQua.thanhCong()).isTrue();
+        assertThat(ketQua.soDuConLaiVnd()).isEqualByComparingTo("451000");
         assertThat(count("SELECT so_du_vnd FROM se214.vi_dien_tu WHERE tai_khoan_id='" + owner + "'")).isEqualTo(451000);
+        assertThat(count("SELECT count(*) FROM se214.giao_dich_vi WHERE loai='mua_goi' AND ma_y_dinh='RUNTIME_SMOKE_" + owner + "'")).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.lan_mua_goi")).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.goi_day_tin WHERE tin_id='" + listing.id() + "'")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.nhat_ky_kiem_toan WHERE tin_id='" + listing.id() + "' AND hanh_dong='mua_goi'")).isEqualTo(1);
     }
 
     private void ensureRuntimeRole() throws SQLException {

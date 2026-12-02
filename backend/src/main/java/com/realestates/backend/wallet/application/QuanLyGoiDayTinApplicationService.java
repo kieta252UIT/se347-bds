@@ -255,16 +255,21 @@ public class QuanLyGoiDayTinApplicationService {
                     null,
                     freshPrincipal -> viDienTuRepository.thucThiTrongKhoaTaiKhoan(
                             freshPrincipal.getTaiKhoanId(),
-                            () -> thucThiMuaGoiTrongKhoa(
-                                    freshPrincipal,
-                                    tinId,
-                                    maYDinhChuan,
-                                    loaiGoi,
-                                    dongYCongDon,
-                                    duLieuBam,
-                                    Objects.requireNonNull(lockedViRef.get(), "Ví đã khóa không được null"),
-                                    Objects.requireNonNull(lockedTinRef.get(), "Tin đã khóa không được null")
-                            )
+                            () -> {
+                                ViDienTu viTrongKhoa = viDienTuRepository.findByTaiKhoanId(freshPrincipal.getTaiKhoanId())
+                                        .orElseGet(() -> Objects.requireNonNull(lockedViRef.get(), "Ví đã khóa không được null"));
+                                lockedViRef.set(viTrongKhoa);
+                                return thucThiMuaGoiTrongKhoa(
+                                        freshPrincipal,
+                                        tinId,
+                                        maYDinhChuan,
+                                        loaiGoi,
+                                        dongYCongDon,
+                                        duLieuBam,
+                                        viTrongKhoa,
+                                        Objects.requireNonNull(lockedTinRef.get(), "Tin đã khóa không được null")
+                                );
+                            }
                     )
             );
         } catch (DuplicateKeyException ex) {
@@ -537,15 +542,6 @@ public class QuanLyGoiDayTinApplicationService {
             } catch (IllegalArgumentException ignored) {
             }
         }
-        if (goiId == null || lanMuaId == null) {
-            Optional<LanMuaGoi> lanMuaOpt = lanMuaGoiRepository.findByGiaoDichViId(giaoDichCu.id());
-            if (lanMuaId == null) {
-                lanMuaId = lanMuaOpt.map(LanMuaGoi::id).orElse(null);
-            }
-            if (goiId == null) {
-                goiId = lanMuaOpt.map(LanMuaGoi::goiId).orElse(null);
-            }
-        }
         Instant hetHanLuc = null;
         if (hetHanLucStr != null) {
             try {
@@ -554,15 +550,32 @@ public class QuanLyGoiDayTinApplicationService {
             }
         }
 
-        if (goiId == null || trangThaiGoi == null) {
-            GoiDayTin goiFallback = (goiId != null ? goiDayTinRepository.findById(goiId) : Optional.<GoiDayTin>empty())
-                    .or(() -> goiDayTinRepository.findGoiChuaKetThuc(tinId))
-                    .orElse(null);
-            if (goiFallback != null) {
-                if (goiId == null) goiId = goiFallback.id();
-                if (trangThaiGoi == null) trangThaiGoi = goiFallback.trangThai();
-                if (hetHanLuc == null) hetHanLuc = goiFallback.hetHanLuc();
+        if (goiId == null || lanMuaId == null || trangThaiGoi == null || hetHanLuc == null || thoiLuongGiay == null) {
+            Optional<LanMuaGoi> lanMuaOpt = lanMuaGoiRepository.findByGiaoDichViId(giaoDichCu.id());
+            if (lanMuaOpt.isPresent()) {
+                LanMuaGoi lanMua = lanMuaOpt.get();
+                if (lanMuaId == null) {
+                    lanMuaId = lanMua.id();
+                }
+                if (goiId == null) {
+                    goiId = lanMua.goiId();
+                }
+                if (trangThaiGoi == null) {
+                    trangThaiGoi = "dang_hoat_dong";
+                }
+                if (hetHanLuc == null) {
+                    hetHanLuc = lanMua.thoiDiemMua().plus(lanMua.thoiLuongDaCap());
+                }
+                if (thoiLuongGiay == null) {
+                    thoiLuongGiay = lanMua.thoiLuongDaCap().getSeconds();
+                }
             }
+        }
+
+        if (goiId == null || lanMuaId == null || trangThaiGoi == null) {
+            throw new IllegalStateException(
+                    "Không đủ dữ liệu lịch sử của lần mua để phát lại kết quả giao dịch " + giaoDichCu.id()
+            );
         }
 
         return new KetQuaMuaGoiResponse(
@@ -573,7 +586,7 @@ public class QuanLyGoiDayTinApplicationService {
                 soDuConLaiVnd != null ? soDuConLaiVnd : giaoDichCu.soDuSau(),
                 new KetQuaMuaGoiResponse.ThongTinGoiKetQua(
                         goiId,
-                        trangThaiGoi != null ? trangThaiGoi : "dang_hoat_dong",
+                        trangThaiGoi,
                         hetHanLuc,
                         thoiLuongGiay
                 )

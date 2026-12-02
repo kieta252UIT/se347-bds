@@ -62,7 +62,7 @@ public class QuanLyGoiDayTinController {
     }
 
     @PostMapping(
-            value = {"/boost-purchases", "/packages/purchase"},
+            value = "/boost-purchases",
             consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE
     )
@@ -72,8 +72,7 @@ public class QuanLyGoiDayTinController {
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKeyHeader,
             @RequestBody YeuCauMuaGoiRequest yeuCau
     ) {
-        if (request.getRequestURI() != null && request.getRequestURI().endsWith("/boost-purchases")
-                && (idempotencyKeyHeader == null || idempotencyKeyHeader.isBlank())) {
+        if (idempotencyKeyHeader == null || idempotencyKeyHeader.isBlank()) {
             throw new AuthValidationException(
                     "DU_LIEU_KHONG_HOP_LE",
                     "Header Idempotency-Key là bắt buộc.",
@@ -84,6 +83,29 @@ public class QuanLyGoiDayTinController {
                     ))
             );
         }
+        return thucThiMuaGoi(request, tinId, idempotencyKeyHeader, yeuCau);
+    }
+
+    @PostMapping(
+            value = "/packages/purchase",
+            consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    public ResponseEntity<KetQuaMuaGoiResponse> muaGoiTuongThich(
+            HttpServletRequest request,
+            @PathVariable("listingId") UUID tinId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKeyHeader,
+            @RequestBody YeuCauMuaGoiRequest yeuCau
+    ) {
+        return thucThiMuaGoi(request, tinId, idempotencyKeyHeader, yeuCau);
+    }
+
+    private ResponseEntity<KetQuaMuaGoiResponse> thucThiMuaGoi(
+            HttpServletRequest request,
+            UUID tinId,
+            String idempotencyKeyHeader,
+            YeuCauMuaGoiRequest yeuCau
+    ) {
         String rawSessionCookie = AuthCsrfAndMeController.docGiaTriCookie(
                 request,
                 authSessionCookieConfig.getSessionCookieName()
