@@ -117,7 +117,6 @@ public class PostgreSqlLichSuXemRepository implements LichSuXemRepository {
     }
 
     @Override
-    @Transactional
     public boolean saveIfTinCongKhai(LichSuXem lichSu, Map<UUID, TaiKhoan> lockedAccounts) {
         if (lichSu == null || lichSu.tinId() == null) {
             return false;
