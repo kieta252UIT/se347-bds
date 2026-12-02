@@ -310,11 +310,12 @@ class PostgreSqlGoiYIntegrationTests {
                 "Test", "0901234567", role, TrangThaiTaiKhoan.HOAT_DONG, true, 0L, "san_sang", T0, T0, T0);
         taiKhoanRepository.save(tk);
         String rawCookie = sessionLifecyclePort.generateRawSessionCookie();
+        Instant phienTaoLuc = Instant.now();
         phienXacThucRepository.save(PhienXacThuc.taoPhienMoi(
                 UUID.randomUUID(), id, sessionLifecyclePort.hashSessionCookie(rawCookie),
-                0L, T0, UUID.randomUUID(),
+                0L, phienTaoLuc, UUID.randomUUID(),
                 "acc".getBytes(StandardCharsets.UTF_8), "ref".getBytes(StandardCharsets.UTF_8),
-                T0.plusSeconds(3600), "v1"));
+                phienTaoLuc.plusSeconds(3600), "v1"));
         return new SessionFixture(tk, rawCookie);
     }
 
