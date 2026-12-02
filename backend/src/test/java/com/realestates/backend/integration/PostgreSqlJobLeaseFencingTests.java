@@ -154,7 +154,6 @@ class PostgreSqlJobLeaseFencingTests {
             new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
                 jdbc.update("DELETE FROM se214.diem_goi_y WHERE tai_khoan_id = ?", userId);
                 jdbc.update("DELETE FROM se214.job_lease WHERE job_name = ?", job);
-                jdbc.update("UPDATE se214.tin_bat_dong_san SET phien_ban_hien_tai_id = NULL, phien_ban_da_duyet_id = NULL WHERE id = ?", tinId);
                 jdbc.update("DELETE FROM se214.phien_ban_tin WHERE tin_id = ?", tinId);
                 jdbc.update("DELETE FROM se214.tin_bat_dong_san WHERE id = ?", tinId);
                 jdbc.update("DELETE FROM se214.tai_khoan WHERE id = ?", userId);
