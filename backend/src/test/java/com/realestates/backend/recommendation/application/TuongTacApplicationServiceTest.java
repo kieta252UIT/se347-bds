@@ -257,4 +257,64 @@ class TuongTacApplicationServiceTest {
         List<LichSuXem> danhSach = lichSuXemRepository.findByTaiKhoanId(userId);
         assertEquals(1, danhSach.size(), "Dù có 20 request đồng thời trong ngày, CSDL chỉ lưu đúng 1 dòng lịch sử");
     }
+
+    @Test
+    @DisplayName("Review Điểm 3: In-memory khóa cả chủ tin khi ghi lượt xem và trả 404 khi chủ tin bị khóa đồng thời")
+    void testInMemoryKhoaCaChuTinKhiGhiLuotXemVaChanNeuChuTinBiKhoaDongThoi() throws Exception {
+        var taiKhoanRepo = new com.realestates.backend.auth.infrastructure.InMemoryTaiKhoanRepository();
+        var phienRepo = new com.realestates.backend.auth.infrastructure.InMemoryPhienXacThucRepository();
+        var sessionLifecycle = new com.realestates.backend.auth.infrastructure.DefaultAuthBrowserSessionLifecycleAdapter(
+                "TEST_CSRF_HMAC_SECRET_KEY_32_BYTES_MINIMUM", phienRepo);
+        var realPermissionService = new CurrentPermissionAndCsrfService(
+                taiKhoanRepo, phienRepo, sessionLifecycle, List.of("https://localhost"));
+
+        var anhRepo = new com.realestates.backend.listing.infrastructure.InMemoryAnhTinRepository();
+        var tinDangRepo = new com.realestates.backend.listing.infrastructure.InMemoryTinDangRepository(anhRepo);
+        var goiRepo = new com.realestates.backend.wallet.infrastructure.InMemoryGoiDayTinRepository();
+        var realAdapter = new com.realestates.backend.recommendation.infrastructure.InMemoryKiemTraTinChoGoiYAdapter(
+                tinDangRepo, taiKhoanRepo, goiRepo);
+        var realLichSuRepo = new com.realestates.backend.recommendation.infrastructure.InMemoryLichSuXemRepository(realAdapter);
+
+        UUID ownerId = UUID.randomUUID();
+        UUID viewerId = UUID.randomUUID();
+        taiKhoanRepo.save(com.realestates.backend.auth.domain.TaiKhoan.taoNguoiDungDaXacMinh(
+                ownerId, UUID.randomUUID(), "owner@example.test", "Chủ tin", "0901234567", now));
+        taiKhoanRepo.save(com.realestates.backend.auth.domain.TaiKhoan.taoNguoiDungDaXacMinh(
+                viewerId, UUID.randomUUID(), "viewer@example.test", "Người xem", "0901234568", now));
+
+        String viewerCookie = sessionLifecycle.generateRawSessionCookie();
+        phienRepo.save(com.realestates.backend.auth.domain.PhienXacThuc.taoPhienMoi(
+                UUID.randomUUID(), viewerId, sessionLifecycle.hashSessionCookie(viewerCookie),
+                0L, now, UUID.randomUUID(),
+                "a".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                "r".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                now.plusSeconds(3600), "v1"));
+
+        UUID anhId = UUID.randomUUID();
+        anhRepo.luuAnhTam(anhId, ownerId, "tmp/a.jpg", "pub/a.jpg",
+                com.realestates.backend.listing.domain.DinhDangAnh.JPEG, 1024L);
+        var noiDung = new com.realestates.backend.listing.domain.NoiDungTinDauVao(
+                "Tin thật", "Mô tả tin thật",
+                com.realestates.backend.listing.domain.LoaiGiaoDich.BAN,
+                com.realestates.backend.listing.domain.LoaiBds.CAN_HO,
+                new java.math.BigDecimal("2000000000"),
+                com.realestates.backend.listing.domain.DonViGiaTin.VND_TONG,
+                new java.math.BigDecimal("50"), "123 Lê Lợi", "quan_1", "10.77", "106.70");
+        var taoTin = tinDangRepo.taoTinMoiTrongTransaction(
+                new com.realestates.backend.listing.domain.TinDangRepository.DuLieuTaoTin(
+                        ownerId, noiDung, List.of(anhId), "dat",
+                        java.time.LocalDate.of(2026, 11, 24), now, "INTENT_VIEW_LOCK", "hash", "{}"));
+        tinDangRepo.datTrangThaiTinChoTest(taoTin.tinId(), "da_duyet", taoTin.phienBanHienTaiId());
+
+        // findChuTinId phải phân giải đúng chủ tin để transaction khóa cả chủ tin
+        assertEquals(java.util.Optional.of(ownerId), realLichSuRepo.findChuTinId(taoTin.tinId()));
+
+        TuongTacApplicationService realService = new TuongTacApplicationService(
+                realPermissionService, realLichSuRepo, realAdapter, Clock.fixed(now, ZoneOffset.UTC));
+
+        // Khóa chủ tin đồng thời với request ghi lượt xem: kiểm tra sau khi khóa chủ tin thì ghi lượt xem ném 404 và không ghi lịch sử
+        realPermissionService.khoaTaiKhoanNguyenTu(ownerId, now.plusSeconds(1));
+        assertThrows(ListingNotFoundException.class, () -> realService.ghiNhanLuotXem(viewerCookie, taoTin.tinId()));
+        assertTrue(realLichSuRepo.findByTaiKhoanId(viewerId).isEmpty());
+    }
 }

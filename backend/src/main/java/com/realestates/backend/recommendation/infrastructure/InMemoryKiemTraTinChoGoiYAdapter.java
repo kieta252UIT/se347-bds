@@ -75,6 +75,26 @@ public class InMemoryKiemTraTinChoGoiYAdapter implements KiemTraTinChoGoiYPort {
                 .toList();
     }
 
+    public java.util.Optional<UUID> timChuTinId(UUID tinId) {
+        if (tinId == null) {
+            return java.util.Optional.empty();
+        }
+        if (tinDangRepository != null) {
+            java.util.Optional<TinLuuTru> tinOpt = tinDangRepository.timTinTheoId(tinId);
+            if (tinOpt.isPresent()) {
+                return java.util.Optional.ofNullable(tinOpt.get().chuId());
+            }
+        }
+        return danhSachTin.stream()
+                .filter(t -> t.tinId().equals(tinId))
+                .map(ThongTinTinGoiY::chuId)
+                .findFirst();
+    }
+
+    public boolean coTinTrongKhoThat(UUID tinId) {
+        return tinId != null && tinDangRepository != null && tinDangRepository.timTinTheoId(tinId).isPresent();
+    }
+
     @Override
     public boolean kiemTraTinHopLeCongKhai(UUID tinId, Instant now) {
         if (tinId == null) {

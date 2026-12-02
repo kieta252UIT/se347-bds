@@ -63,7 +63,7 @@ class FlywayMigrationTests {
         assertThat(names).contains("tai_khoan", "phien_xac_thuc", "tin_bat_dong_san",
                 "phien_ban_tin", "anh_tin", "han_muc_thang", "yeu_thich_tin", "goi_day_tin",
                 "su_kien_goi", "bao_cao_vi_pham", "yeu_cau_ghi", "nhat_ky_kiem_toan",
-                "diem_goi_y", "lich_su_xem", "job_lease",
+                "diem_goi_y", "lich_su_xem", "goi_y_tai_khoan_can_tinh", "job_lease",
                 "anh_bang_chung", "thong_bao", "su_kien_vi_pham", "yeu_cau_khoa_tai_khoan",
                 "vi_dien_tu", "giao_dich_vi", "lan_mua_goi");
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='1' AND success"))
@@ -74,7 +74,41 @@ class FlywayMigrationTests {
                 .isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='4' AND success"))
                 .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='5' AND success"))
+                .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='6' AND success"))
+                .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='7' AND success"))
+                .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='8' AND success"))
+                .isEqualTo(1);
         assertThat(db.flyway().validateWithResult().validationSuccessful).isTrue();
+    }
+
+    @Test
+    void upgradeFromOldV2WithLegacyScoresEnqueuesRecomputeAndValidates() throws Exception {
+        db.resetSchema();
+        copyMigration("V1__khoi_tao_schema_sprint_1.sql");
+        copyMigration("V2__thiet_ke_goi_y_va_job_lease.sql");
+        copyMigration("V3__bao_cao_vi_pham_yeu_cau_khoa_va_quan_tri.sql");
+        copyMigration("V4__vi_dien_tu_so_giao_dich_va_lan_mua_goi.sql");
+        String location = temporaryLocation();
+        assertThat(db.flyway(location).migrate().migrationsExecuted).isEqualTo(4);
+
+        UUID owner = createAccount();
+        Listing listing = createListing(owner);
+        execute("INSERT INTO se214.diem_goi_y(tai_khoan_id, tin_id, diem) VALUES ('" + owner + "','" + listing.id() + "', 65)");
+        execute("INSERT INTO se214.job_lease(job_name, instance_id, lease_until) VALUES ('JOB_TINH_DIEM_GOI_Y', 'worker-cu', CURRENT_TIMESTAMP)");
+
+        copyMigration("V5__them_fencing_token_cho_job_lease.sql");
+        copyMigration("V6__them_last_processed_at_cho_job_lease.sql");
+        copyMigration("V7__them_trang_thai_can_tinh_goi_y.sql");
+        copyMigration("V8__them_phien_ban_cong_thuc_diem_goi_y.sql");
+        assertThat(db.flyway(location).migrate().migrationsExecuted).isEqualTo(4);
+        assertThat(db.flyway(location).validateWithResult().validationSuccessful).isTrue();
+        assertThat(count("SELECT count(*) FROM se214.diem_goi_y WHERE tai_khoan_id='" + owner + "' AND phien_ban_cong_thuc=1")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.goi_y_tai_khoan_can_tinh WHERE tai_khoan_id='" + owner + "'")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.job_lease WHERE job_name='JOB_TINH_DIEM_GOI_Y' AND instance_id='worker-cu'")).isEqualTo(1);
     }
 
     @Test

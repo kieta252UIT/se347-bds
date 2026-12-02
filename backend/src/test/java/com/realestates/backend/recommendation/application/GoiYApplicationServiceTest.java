@@ -329,4 +329,27 @@ class GoiYApplicationServiceTest {
 
         assertEquals(near, res.goiYTuNhien().getFirst().tinId());
     }
+
+    @Test
+    @DisplayName("Review Điểm 4: Điểm công thức cũ (phienBanCongThuc=1) dùng fallback tự nhiên, không cộng GPS thêm lần nữa")
+    void testDiemCongThucCuDungFallbackVaKhongCongGpsLanHai() {
+        UUID near = UUID.randomUUID();
+        UUID far = UUID.randomUUID();
+        kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(near, UUID.randomUUID(), "Gần", "Mô tả", "ban", "can_ho",
+                new BigDecimal("1000000000"), "vnd_tong", new BigDecimal("1000000000"), BigDecimal.ZERO,
+                new BigDecimal("50"), "Địa chỉ", "Quan 1", new ViTriToaDo(new BigDecimal("10.77"), new BigDecimal("106.70")),
+                now, null, "da_duyet", "hoat_dong", false));
+        kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(far, UUID.randomUUID(), "Xa", "Mô tả", "ban", "can_ho",
+                new BigDecimal("1000000000"), "vnd_tong", new BigDecimal("1000000000"), BigDecimal.ZERO,
+                new BigDecimal("50"), "Địa chỉ", "Can Gio", new ViTriToaDo(new BigDecimal("10.40"), new BigDecimal("106.90")),
+                now, null, "da_duyet", "hoat_dong", false));
+
+        // Điểm cũ (phienBanCongThuc=1) cho tin xa cao hơn tin gần
+        diemGoiYRepository.save(new DiemGoiY(userId, near, new BigDecimal("20"), now, DiemGoiY.PHIEN_BAN_CONG_THUC_CU));
+        diemGoiYRepository.save(new DiemGoiY(userId, far, new BigDecimal("95"), now, DiemGoiY.PHIEN_BAN_CONG_THUC_CU));
+
+        GoiYResponse res = goiYApplicationService.layGoiY("valid-cookie", new GoiYQueryRequest(null, null, null, null, null, null, null, 10));
+
+        assertEquals(near, res.goiYTuNhien().getFirst().tinId());
+    }
 }

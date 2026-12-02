@@ -2,6 +2,7 @@ package com.realestates.backend.recommendation.domain;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -22,6 +23,13 @@ public interface DiemGoiYRepository {
 
     default List<UUID> findTaiKhoanCanTinhLaiTrongKhoang(Instant tuThoiDiem, Instant denThoiDiem) {
         return List.of();
+    }
+
+    default Map<UUID, Long> findTaiKhoanCanTinhLai() {
+        return Map.of();
+    }
+
+    default void xacNhanDaTinhLai(Map<UUID, Long> daXuLyTheoPhienBan) {
     }
 
     default List<UUID> findTinYeuThichByTaiKhoanId(UUID taiKhoanId) {

@@ -20,6 +20,7 @@ public class InMemoryDiemGoiYRepository implements DiemGoiYRepository {
     // Key: taiKhoanId -> Map<tinId, DiemGoiY>
     private final ConcurrentHashMap<UUID, ConcurrentHashMap<UUID, DiemGoiY>> store = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<UUID, Instant> dirtyAccounts = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<UUID, Long> dirtyVersions = new ConcurrentHashMap<>();
     private final YeuThichRepository yeuThichRepository;
 
     public InMemoryDiemGoiYRepository() {
@@ -85,6 +86,7 @@ public class InMemoryDiemGoiYRepository implements DiemGoiYRepository {
     public void danhDauCanTinhLai(UUID taiKhoanId, Instant thoiDiem) {
         if (taiKhoanId != null && thoiDiem != null) {
             dirtyAccounts.put(taiKhoanId, thoiDiem);
+            dirtyVersions.merge(taiKhoanId, 1L, Long::sum);
         }
     }
 
@@ -100,6 +102,25 @@ public class InMemoryDiemGoiYRepository implements DiemGoiYRepository {
     }
 
     @Override
+    public java.util.Map<UUID, Long> findTaiKhoanCanTinhLai() {
+        return java.util.Map.copyOf(dirtyVersions);
+    }
+
+    @Override
+    public void xacNhanDaTinhLai(java.util.Map<UUID, Long> daXuLyTheoPhienBan) {
+        if (daXuLyTheoPhienBan == null || daXuLyTheoPhienBan.isEmpty()) {
+            return;
+        }
+        for (java.util.Map.Entry<UUID, Long> entry : daXuLyTheoPhienBan.entrySet()) {
+            if (entry.getKey() != null && entry.getValue() != null) {
+                if (dirtyVersions.remove(entry.getKey(), entry.getValue())) {
+                    dirtyAccounts.remove(entry.getKey());
+                }
+            }
+        }
+    }
+
+    @Override
     public List<UUID> findTinYeuThichByTaiKhoanId(UUID taiKhoanId) {
         if (taiKhoanId == null || yeuThichRepository == null) {
             return List.of();
@@ -110,5 +131,6 @@ public class InMemoryDiemGoiYRepository implements DiemGoiYRepository {
     public void clear() {
         store.clear();
         dirtyAccounts.clear();
+        dirtyVersions.clear();
     }
 }

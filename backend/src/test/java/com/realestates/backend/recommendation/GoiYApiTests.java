@@ -335,9 +335,10 @@ class GoiYApiTests {
         var goiRepo = new com.realestates.backend.wallet.infrastructure.InMemoryGoiDayTinRepository();
 
         UUID ownerId = UUID.randomUUID();
-        taiKhoanRepo.save(com.realestates.backend.auth.domain.TaiKhoan.khoiPhucTuLuuTru(
+        var ownerAccount = com.realestates.backend.auth.domain.TaiKhoan.khoiPhucTuLuuTru(
                 ownerId, UUID.randomUUID(), "owner@test.local", "Chủ tin", "0901234567",
-                VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true, 0L, "san_sang", now, now, now));
+                VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true, 0L, "san_sang", now, now, now);
+        taiKhoanRepo.save(ownerAccount);
 
         UUID anhId = UUID.randomUUID();
         anhTinRepo.luuAnhTam(anhId, ownerId, "a.jpg", "a-d.jpg",
@@ -369,7 +370,15 @@ class GoiYApiTests {
         PrincipalPhienHienTai viewer = new PrincipalPhienHienTai(
                 UUID.randomUUID(), userId, "hash", "viewer@test.local", "Viewer", "0900000000",
                 VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true, 0L);
-        stubViewTx("real-user-token", viewer);
+        Mockito.when(permissionService.thucThiGhiNhieuTaiKhoanCoKiemLaiQuyenTrongTransaction(
+                        eq("real-user-token"), eq(ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN),
+                        any(), any(), any(), any(), any(), any()))
+                .thenAnswer(inv -> {
+                    @SuppressWarnings("unchecked")
+                    java.util.function.BiFunction<PrincipalPhienHienTai, java.util.Map<UUID, com.realestates.backend.auth.domain.TaiKhoan>, Boolean> fn =
+                            inv.getArgument(7);
+                    return fn.apply(viewer, java.util.Map.of(ownerId, ownerAccount));
+                });
         Mockito.when(permissionService.phanGiaiPrincipalTuyChonChoYeuCauCongKhai(any()))
                 .thenReturn(Optional.empty());
 

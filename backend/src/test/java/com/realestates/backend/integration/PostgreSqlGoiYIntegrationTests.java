@@ -268,11 +268,121 @@ class PostgreSqlGoiYIntegrationTests {
         }
         assertThat(lichSuXemRepository.findByTaiKhoanId(user.taiKhoan().getId())).hasSize(1);
 
-        // 5. Hai lượt qua nửa đêm giờ VN (23:59:59 VN vs 00:00:01 hôm sau VN) -> 2 dòng
-        UUID midnightUser = account("midnight-user");
-        lichSuXemRepository.save(LichSuXem.taoMoi(midnightUser, listingId, Instant.parse("2026-11-24T16:59:59Z")));
-        lichSuXemRepository.save(LichSuXem.taoMoi(midnightUser, listingId, Instant.parse("2026-11-24T17:00:01Z")));
-        assertThat(lichSuXemRepository.findByTaiKhoanId(midnightUser)).hasSize(2);
+        // 5. Hai lượt qua nửa đêm giờ VN (23:59:59 VN vs 00:00:01 hôm sau VN) qua endpoint với se214_runtime và đồng hồ kiểm soát được -> 2 dòng với 2 ngay_xem khác nhau
+        UUID runtimeOwner = account("runtime-owner");
+        UUID runtimeListing = UUID.randomUUID();
+        insertListing(runtimeListing, UUID.randomUUID(), runtimeOwner, reviewer, "GOIY-RT-" + UUID.randomUUID(),
+                new BigDecimal("1500000000"), T0);
+        var runtimeUser = session(VaiTroTaiKhoan.NGUOI_DUNG);
+
+        try (var conn = jdbc.getDataSource().getConnection()) {
+            var runtimeDs = new org.springframework.jdbc.datasource.SingleConnectionDataSource(conn, true);
+            var runtimeJdbc = new JdbcTemplate(runtimeDs);
+            var rtTkRepo = new com.realestates.backend.auth.infrastructure.PostgreSqlTaiKhoanRepository(runtimeJdbc);
+            var rtPhienRepo = new com.realestates.backend.auth.infrastructure.PostgreSqlPhienXacThucRepository(runtimeJdbc);
+            var rtLifecycle = new com.realestates.backend.auth.infrastructure.DefaultAuthBrowserSessionLifecycleAdapter(
+                    "TEST_CSRF_HMAC_SECRET_KEY_32_BYTES_MINIMUM", rtPhienRepo);
+            var rtPerm = new CurrentPermissionAndCsrfService(rtTkRepo, rtPhienRepo, rtLifecycle, List.of(ORIGIN));
+            var rtLichSuRepo = new com.realestates.backend.recommendation.infrastructure.PostgreSqlLichSuXemRepository(runtimeJdbc);
+            var rtAdapter = new PostgreSqlKiemTraTinChoGoiYAdapter(runtimeJdbc);
+            var controllableNow = new java.util.concurrent.atomic.AtomicReference<>(Instant.parse("2026-11-24T16:59:59Z"));
+            Clock controllableClock = new Clock() {
+                @Override public java.time.ZoneId getZone() { return ZoneOffset.UTC; }
+                @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+                @Override public Instant instant() { return controllableNow.get(); }
+            };
+            var rtService = new TuongTacApplicationService(rtPerm, rtLichSuRepo, rtAdapter, controllableClock);
+            var rtController = new LuotXemTinController(rtService, cookieConfig);
+            MockMvc runtimeMvc = MockMvcBuilders.standaloneSetup(rtController)
+                    .setControllerAdvice(new AuthExceptionHandler(), new ListingExceptionHandler())
+                    .build();
+
+            runtimeJdbc.execute("SET ROLE se214_runtime");
+            try {
+                runtimeMvc.perform(post("/api/listings/{listingId}/views", runtimeListing)
+                                .cookie(new Cookie(cookieConfig.getSessionCookieName(), runtimeUser.rawCookie())))
+                        .andExpect(status().isOk());
+
+                controllableNow.set(Instant.parse("2026-11-24T17:00:01Z"));
+                runtimeMvc.perform(post("/api/listings/{listingId}/views", runtimeListing)
+                                .cookie(new Cookie(cookieConfig.getSessionCookieName(), runtimeUser.rawCookie())))
+                        .andExpect(status().isOk());
+            } finally {
+                runtimeJdbc.execute("RESET ROLE");
+            }
+        }
+
+        List<LichSuXem> midnightRows = lichSuXemRepository.findByTaiKhoanId(runtimeUser.taiKhoan().getId());
+        assertThat(midnightRows).hasSize(2);
+        assertThat(midnightRows.stream().map(LichSuXem::ngayXem).distinct().count()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("Review Điểm 2: Lượt xem và yêu thích commit sau khi job đã tiến mốc vẫn được tính ở lượt chạy kế tiếp")
+    void lateCommittedViewAndFavoriteAfterJobAdvancedCheckpointAreStillPickedUp() throws Exception {
+        UUID userId = account("late-commit-user");
+        UUID reviewer = account("late-commit-rev");
+        UUID tinId = UUID.randomUUID();
+        Instant t1 = Instant.parse("2026-11-24T10:00:00Z");
+        Instant t2 = t1.plusSeconds(60);
+        Instant t3 = t2.plusSeconds(60);
+        insertListing(tinId, UUID.randomUUID(), userId, reviewer, "GOIY-LATE-" + UUID.randomUUID(),
+                new BigDecimal("1500000000"), t1);
+
+        CountDownLatch inserted = new CountDownLatch(1);
+        CountDownLatch jobAdvanced = new CountDownLatch(1);
+        var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+
+        Thread txThread = new Thread(() -> {
+            try {
+                new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                    lichSuXemRepository.save(LichSuXem.taoMoi(userId, tinId, t1));
+                    diemGoiYRepository.danhDauCanTinhLai(userId, t1);
+                    inserted.countDown();
+                    try {
+                        if (!jobAdvanced.await(10, TimeUnit.SECONDS)) {
+                            throw new IllegalStateException("Timed out waiting for job checkpoint");
+                        }
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(ex);
+                    }
+                });
+            } catch (Throwable ex) {
+                failure.set(ex);
+                inserted.countDown();
+            }
+        });
+
+        String jobName = com.realestates.backend.recommendation.application.JobTinhDiemGoiYNenService.TEN_JOB;
+        jdbc.update("DELETE FROM se214.job_lease WHERE job_name = ?", jobName);
+        jdbc.update("DELETE FROM se214.goi_y_tai_khoan_can_tinh WHERE tai_khoan_id = ?", userId);
+        jdbc.update("DELETE FROM se214.diem_goi_y WHERE tai_khoan_id = ?", userId);
+
+        txThread.start();
+        assertThat(inserted.await(10, TimeUnit.SECONDS)).isTrue();
+
+        var jobAtT2 = new com.realestates.backend.recommendation.application.JobTinhDiemGoiYNenService(
+                jobLeaseRepository, lichSuXemRepository, diemGoiYRepository, adapter,
+                new ThuatToanTinhDiemGoiY(), Clock.fixed(t2, ZoneOffset.UTC), "worker-t2");
+        var resT2 = jobAtT2.chayJobTinhDiemNen(java.time.Duration.ofMinutes(5));
+        assertThat(resT2.thanhCong()).isTrue();
+        assertThat(resT2.soUserDaTinh()).isZero();
+        assertThat(jobLeaseRepository.findLastProcessedAt(jobName)).contains(t2);
+
+        jobAdvanced.countDown();
+        txThread.join(10000);
+        if (failure.get() != null) {
+            throw new AssertionError("Late-commit transaction failed", failure.get());
+        }
+
+        var jobAtT3 = new com.realestates.backend.recommendation.application.JobTinhDiemGoiYNenService(
+                jobLeaseRepository, lichSuXemRepository, diemGoiYRepository, adapter,
+                new ThuatToanTinhDiemGoiY(), Clock.fixed(t3, ZoneOffset.UTC), "worker-t3");
+        var resT3 = jobAtT3.chayJobTinhDiemNen(java.time.Duration.ofMinutes(5));
+        assertThat(resT3.thanhCong()).isTrue();
+        assertThat(resT3.soUserDaTinh()).isEqualTo(1);
+        assertThat(diemGoiYRepository.findByTaiKhoanIdAndTinId(userId, tinId)).isPresent();
     }
 
     private UUID account(String prefix) {

@@ -32,6 +32,13 @@ public interface LichSuXemRepository {
      */
     List<UUID> findTaiKhoanCoTuongTacTrongKhoang(Instant tuThoiDiem, Instant denThoiDiem);
 
+    default Map<UUID, Long> findTaiKhoanCanTinhDiem() {
+        return Map.of();
+    }
+
+    default void xacNhanDaTinhDiem(Map<UUID, Long> daXuLyTheoPhienBan) {
+    }
+
     final class ChuTinChuaDuocKhoaException extends RuntimeException {
         private final UUID chuTinId;
 

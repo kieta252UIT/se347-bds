@@ -221,7 +221,12 @@ public class GoiYApplicationService {
                         return xepHangTuNhienGanTruoc(danhSachTin, toaDoApDung, now, limit);
                     }
                 }
-                mapDiemNenTam = diemGoiYRepository.findByTaiKhoanId(taiKhoanId).stream()
+                List<DiemGoiY> danhSachDiemLuu = diemGoiYRepository.findByTaiKhoanId(taiKhoanId);
+                boolean coDiemCongThucCu = danhSachDiemLuu.stream().anyMatch(d -> !d.laCongThucDocLapGps());
+                if (coDiemCongThucCu) {
+                    return xepHangTuNhienGanTruoc(danhSachTin, toaDoApDung, now, limit);
+                }
+                mapDiemNenTam = danhSachDiemLuu.stream()
                         .collect(Collectors.toMap(DiemGoiY::tinId, DiemGoiY::diem, (d1, d2) -> d1));
             } catch (RuntimeException khoDiemTamLoi) {
                 mapDiemNenTam = Map.of();
