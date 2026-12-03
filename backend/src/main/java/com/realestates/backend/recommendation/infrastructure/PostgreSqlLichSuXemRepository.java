@@ -14,7 +14,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
-import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 @ConditionalOnProperty(name = "app.repository.type", havingValue = "postgres")
@@ -35,31 +34,28 @@ public class PostgreSqlLichSuXemRepository implements LichSuXemRepository {
     }
 
     @Override
-    @Transactional
     public void save(LichSuXem lichSu) {
         if (lichSu == null) {
             return;
         }
         String sql = """
-                INSERT INTO se214.lich_su_xem (id, tai_khoan_id, tin_id, thoi_diem_xem)
-                VALUES (?, ?, ?, ?)
+                WITH ins AS (
+                    INSERT INTO se214.lich_su_xem (id, tai_khoan_id, tin_id, thoi_diem_xem)
+                    VALUES (?, ?, ?, ?)
+                    RETURNING tai_khoan_id, thoi_diem_xem
+                )
+                INSERT INTO se214.goi_y_tai_khoan_can_tinh (tai_khoan_id, phien_ban, cap_nhat_luc)
+                SELECT tai_khoan_id, 1, thoi_diem_xem
+                FROM ins
+                ON CONFLICT (tai_khoan_id) DO UPDATE
+                SET phien_ban = se214.goi_y_tai_khoan_can_tinh.phien_ban + 1,
+                    cap_nhat_luc = EXCLUDED.cap_nhat_luc
                 """;
         jdbcTemplate.update(
                 sql,
                 lichSu.id(),
                 lichSu.taiKhoanId(),
                 lichSu.tinId(),
-                Timestamp.from(lichSu.thoiDiemXem())
-        );
-        jdbcTemplate.update(
-                """
-                INSERT INTO se214.goi_y_tai_khoan_can_tinh (tai_khoan_id, phien_ban, cap_nhat_luc)
-                VALUES (?, 1, ?)
-                ON CONFLICT (tai_khoan_id) DO UPDATE
-                SET phien_ban = se214.goi_y_tai_khoan_can_tinh.phien_ban + 1,
-                    cap_nhat_luc = EXCLUDED.cap_nhat_luc
-                """,
-                lichSu.taiKhoanId(),
                 Timestamp.from(lichSu.thoiDiemXem())
         );
     }
