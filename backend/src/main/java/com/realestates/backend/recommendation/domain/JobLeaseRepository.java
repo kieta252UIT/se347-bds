@@ -19,6 +19,12 @@ public interface JobLeaseRepository {
 
     Optional<JobLease> findByName(String jobName);
 
+    default boolean isLeaseHeldBy(String jobName, String instanceId, Instant now) {
+        return findByName(jobName)
+                .filter(lease -> lease.thuocVe(instanceId) && lease.conHieuLuc(now))
+                .isPresent();
+    }
+
     default Optional<String> acquireLeaseToken(String jobName, String instanceId, Duration duration, Instant now) {
         return acquireOrRenewLease(jobName, instanceId, duration, now)
                 ? Optional.of(instanceId)

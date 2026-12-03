@@ -18,7 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Cấp độ 2: Kiểm thử tích hợp cơ sở dữ liệu (Database Integration Testing) theo IEEE 829 - Mục 7.2.
  * Kiểm tra:
- * - Flyway Migration khởi tạo schema se214 đầy đủ các bảng nghiệp vụ cốt lõi (Sprint 1 + Sprint 2 V3).
+ * - Flyway Migration khởi tạo schema se214 đầy đủ các bảng nghiệp vụ cốt lõi (Sprint 1 + Sprint 2 V2 + V3 + V4 + V5).
  * - Ràng buộc toàn vẹn: CHECK (hạn mức <= 3, BR-09), Unique index, Foreign Key.
  * - Giao dịch ACID và cơ chế Transaction Rollback.
  */
