@@ -500,6 +500,42 @@ class FlywayMigrationTests {
         assertThat(count("SELECT count(*) FROM se214.nhat_ky_kiem_toan WHERE tin_id='" + listing.id() + "' AND hanh_dong='mua_goi'")).isEqualTo(1);
     }
 
+    @Test
+    void upgradeFromReviewedF03ea3eMigrationsValidatesAndAppliesV7() throws Exception {
+        db.resetSchema();
+        copyMigration("V1__khoi_tao_schema_sprint_1.sql");
+        copyMigration("V2__thiet_ke_goi_y_va_job_lease.sql");
+        copyMigration("V3__bao_cao_vi_pham_yeu_cau_khoa_va_quan_tri.sql");
+        copyMigration("V4__vi_dien_tu_so_giao_dich_va_lan_mua_goi.sql");
+        Files.writeString(
+                temporaryMigrations.resolve("V5__them_fencing_token_cho_job_lease.sql"),
+                """
+                -- Mỗi lần giành lease phát hành một fencing token mới để chặn worker cũ ghi trễ và lưu mốc lỗi dùng chung.
+                ALTER TABLE se214.job_lease
+                    ADD COLUMN IF NOT EXISTS lease_token text NOT NULL DEFAULT gen_random_uuid()::text;
+
+                ALTER TABLE se214.job_lease
+                    ADD COLUMN IF NOT EXISTS last_failed_at timestamptz;
+                """
+        );
+        copyMigration("V6__them_last_processed_at_cho_job_lease.sql");
+
+        Flyway.configure()
+                .configuration(db.flyway(temporaryLocation()).getConfiguration())
+                .load()
+                .migrate();
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version IN ('5','6') AND success"))
+                .isEqualTo(2);
+
+        var upgradeResult = db.flyway().migrate();
+        assertThat(upgradeResult.migrationsExecuted).isEqualTo(1);
+        db.flyway().validate();
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='7' AND success"))
+                .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM information_schema.tables WHERE table_schema='se214' AND table_name='goi_y_tai_khoan_can_tinh'"))
+                .isEqualTo(1);
+    }
+
     private void ensureRuntimeRole() throws SQLException {
         boolean exists;
         try (var connection = db.connect(); var statement = connection.createStatement();

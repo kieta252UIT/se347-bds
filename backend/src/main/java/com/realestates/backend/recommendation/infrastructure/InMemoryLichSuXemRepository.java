@@ -82,6 +82,15 @@ public class InMemoryLichSuXemRepository implements LichSuXemRepository {
         }
     }
 
+    @Override
+    public boolean coTuongTacSau(UUID taiKhoanId, Instant thoiDiem) {
+        if (taiKhoanId == null || thoiDiem == null) {
+            return false;
+        }
+        return store.stream()
+                .anyMatch(ls -> ls.taiKhoanId().equals(taiKhoanId) && ls.thoiDiemXem().isAfter(thoiDiem));
+    }
+
     public void clear() {
         store.clear();
         taiKhoanCanTinh.clear();

@@ -35,4 +35,11 @@ public interface LichSuXemRepository {
     default void xacNhanDaTinhDiem(Map<UUID, Long> daXuLyTheoPhienBan) {
         // Mặc định no-op
     }
+
+    /**
+     * Kiểm tra tài khoản có tương tác nào mang thời điểm strictly sau mốc đã quét hay không.
+     */
+    default boolean coTuongTacSau(UUID taiKhoanId, Instant thoiDiem) {
+        return false;
+    }
 }

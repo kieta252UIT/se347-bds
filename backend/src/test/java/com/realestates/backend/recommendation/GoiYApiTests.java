@@ -255,4 +255,75 @@ class GoiYApiTests {
                 .andExpect(jsonPath("$.goiYTuNhien[?(@.tinId == '%s')]".formatted(tinViPham)).doesNotExist())
                 .andExpect(jsonPath("$.duocTaiTro[?(@.tinId == '%s')]".formatted(tinViPham)).doesNotExist());
     }
+
+    @Test
+    @DisplayName("API GET /api/recommendations - Kho lease ném lỗi khi có phiên hợp lệ vẫn trả HTTP 200 và fallback gần trước, mới sau")
+    void testApiGetRecommendations_KhoLeaseNemLoi_TraHttp200VaFallbackGanTruocMoiSau() throws Exception {
+        PrincipalPhienHienTai principal = new PrincipalPhienHienTai(
+                UUID.randomUUID(),
+                userId,
+                "cookie_hash",
+                "user@example.com",
+                "User Name",
+                "0900000000",
+                VaiTroTaiKhoan.NGUOI_DUNG,
+                TrangThaiTaiKhoan.HOAT_DONG,
+                true,
+                0L
+        );
+        Mockito.when(permissionService.phanGiaiPrincipalTuyChonChoYeuCauCongKhai("valid-cookie"))
+                .thenReturn(Optional.of(principal));
+
+        kiemTraTinAdapter.clear();
+        UUID tinGan = UUID.randomUUID();
+        UUID tinXa = UUID.randomUUID();
+        kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(
+                tinGan, UUID.randomUUID(), "Tin gần", "Mô tả", "ban", "can_ho",
+                new BigDecimal("2000000000"), "vnd_tong", new BigDecimal("2000000000"),
+                BigDecimal.ZERO, new BigDecimal("50"), "Địa chỉ", "Quan 1",
+                ViTriToaDo.TOA_DO_MAC_DINH_TPHCM, now, null, "da_duyet", "hoat_dong", false
+        ));
+        kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(
+                tinXa, UUID.randomUUID(), "Tin xa", "Mô tả", "ban", "can_ho",
+                new BigDecimal("2000000000"), "vnd_tong", new BigDecimal("2000000000"),
+                BigDecimal.ZERO, new BigDecimal("50"), "Địa chỉ", "Can Gio",
+                new ViTriToaDo(new BigDecimal("10.4000"), new BigDecimal("106.9000")),
+                now, null, "da_duyet", "hoat_dong", false
+        ));
+        diemGoiYRepository.save(new DiemGoiY(userId, tinXa, new BigDecimal("99"), now));
+        diemGoiYRepository.save(new DiemGoiY(userId, tinGan, new BigDecimal("10"), now));
+
+        var brokenLeaseRepo = Mockito.mock(com.realestates.backend.recommendation.domain.JobLeaseRepository.class);
+        Mockito.when(brokenLeaseRepo.isFallbackActive(
+                com.realestates.backend.recommendation.application.JobTinhDiemGoiYNenService.TEN_JOB))
+                .thenThrow(new RuntimeException("job_lease unavailable"));
+
+        GoiYApplicationService serviceWithBrokenLease = new GoiYApplicationService(
+                permissionService,
+                kiemTraTinAdapter,
+                diemGoiYRepository,
+                null,
+                brokenLeaseRepo,
+                new ThuatToanTinhDiemGoiY(),
+                Clock.fixed(now, ZoneOffset.UTC),
+                new Random(100)
+        );
+        AuthSessionCookieConfig cookieConfig = Mockito.mock(AuthSessionCookieConfig.class);
+        Mockito.when(cookieConfig.getSessionCookieName()).thenReturn(sessionCookieName);
+        MockMvc mvcBrokenLease = MockMvcBuilders.standaloneSetup(
+                new GoiYController(
+                        serviceWithBrokenLease,
+                        new TuongTacApplicationService(
+                                permissionService, lichSuXemRepository, kiemTraTinAdapter, Clock.fixed(now, ZoneOffset.UTC)),
+                        cookieConfig
+                )
+        ).setControllerAdvice(new ListingExceptionHandler()).build();
+
+        mvcBrokenLease.perform(get("/api/recommendations")
+                        .cookie(new Cookie(sessionCookieName, "valid-cookie")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tongSoTuNhien").value(2))
+                .andExpect(jsonPath("$.goiYTuNhien[0].tinId").value(tinGan.toString()))
+                .andExpect(jsonPath("$.goiYTuNhien[1].tinId").value(tinXa.toString()));
+    }
 }

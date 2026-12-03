@@ -23,6 +23,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
 import java.util.UUID;
@@ -936,5 +937,192 @@ class JobTinhDiemGoiYNenServiceTest {
         assertTrue(persistentLeaseRepo.acquireLeaseToken(
                 JobTinhDiemGoiYNenService.TEN_JOB, "other-after-fail", Duration.ofMinutes(2), now.plusSeconds(1)).isPresent(),
                 "Lease phải được nhả ngay cả khi đọc checkpoint lỗi hết lượt retry");
+    }
+
+    @Test
+    @DisplayName("Hai nhịp liên tiếp không xóa dấu của A khi lượt xem 10:00:01 của A xuất hiện trước lúc đọc hàng đợi, dù nhịp sau chỉ có B")
+    void testHaiNhip_KhongBoSotLuotXemCuaAKhiNhipSauCoB() {
+        UUID userA = UUID.randomUUID();
+        UUID userB = UUID.randomUUID();
+        UUID tinCanHo = UUID.randomUUID();
+        UUID tinDatNen = UUID.randomUUID();
+
+        kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(
+                tinCanHo, UUID.randomUUID(), "Căn hộ Q1", "Mô tả", "ban", "can_ho",
+                new BigDecimal("2500000000"), "vnd_tong", new BigDecimal("2500000000"),
+                BigDecimal.ZERO, new BigDecimal("60"), "Địa chỉ", "Quan 1",
+                ViTriToaDo.TOA_DO_MAC_DINH_TPHCM, now.minus(1, ChronoUnit.DAYS), null, "da_duyet", "hoat_dong", false
+        ));
+        kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(
+                tinDatNen, UUID.randomUUID(), "Đất nền Q9", "Mô tả", "ban", "dat_nen",
+                new BigDecimal("2500000000"), "vnd_tong", new BigDecimal("2500000000"),
+                BigDecimal.ZERO, new BigDecimal("80"), "Địa chỉ", "Thu Duc",
+                new ViTriToaDo(new BigDecimal("10.8500"), new BigDecimal("106.7800")),
+                now.minus(1, ChronoUnit.DAYS), null, "da_duyet", "hoat_dong", false
+        ));
+
+        var clockRef = new java.util.concurrent.atomic.AtomicReference<>(now);
+        Clock controllableClock = new Clock() {
+            @Override
+            public ZoneOffset getZone() { return ZoneOffset.UTC; }
+            @Override
+            public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override
+            public Instant instant() { return clockRef.get(); }
+        };
+
+        var injectedA = new java.util.concurrent.atomic.AtomicBoolean(false);
+        var wrappedLichSuRepo = new InMemoryLichSuXemRepository() {
+            @Override
+            public Map<UUID, Long> findTaiKhoanCanTinhDiem() {
+                if (injectedA.compareAndSet(false, true)) {
+                    // Lượt xem của A lúc 10:00:01 xuất hiện ngay trước khi job đọc hàng đợi
+                    super.save(new LichSuXem(UUID.randomUUID(), userA, tinCanHo, now.plusSeconds(1)));
+                }
+                return super.findTaiKhoanCanTinhDiem();
+            }
+        };
+
+        JobTinhDiemGoiYNenService jobService = new JobTinhDiemGoiYNenService(
+                leaseRepository, wrappedLichSuRepo, diemGoiYRepository, kiemTraTinAdapter,
+                thuatToanTinhDiem, controllableClock, "worker-queue-race"
+        );
+
+        // Nhịp 1 tại 10:00:00: dù A được đọc trong hàng đợi nhưng lượt xem của A mang mốc 10:00:01 (> 10:00:00)
+        var run1 = jobService.chayJobMoiPhut();
+        assertTrue(run1.thanhCong());
+
+        // Nhịp 2 tại 10:01:00: chỉ B có lượt xem mới trong hàng đợi
+        clockRef.set(now.plusSeconds(60));
+        wrappedLichSuRepo.save(new LichSuXem(UUID.randomUUID(), userB, tinDatNen, now.plusSeconds(30)));
+        var run2 = jobService.chayJobMoiPhut();
+        assertTrue(run2.thanhCong());
+
+        BigDecimal diemACanHo = diemGoiYRepository.findByTaiKhoanIdAndTinId(userA, tinCanHo).orElseThrow().diem();
+        BigDecimal diemADatNen = diemGoiYRepository.findByTaiKhoanIdAndTinId(userA, tinDatNen).orElseThrow().diem();
+        assertTrue(diemACanHo.compareTo(diemADatNen) > 0,
+                "A phải được tính điểm lại theo lượt xem 10:00:01 ở nhịp 2, không bị mất dấu ở nhịp 1");
+    }
+
+    @Test
+    @DisplayName("Một truy vấn đọc lịch sử đơn lẻ kéo dài 3 phút (vượt TTL lease 2 phút) vẫn giữ được lease nhờ heartbeat và ghi checkpoint thành công")
+    void testGiaHanLeaseBangHeartbeat_KhiMotTruyVanDonLeKeoDaiHonTTL() {
+        UUID userId = UUID.randomUUID();
+        UUID tinId = UUID.randomUUID();
+        kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(
+                tinId, UUID.randomUUID(), "Căn hộ Q1", "Mô tả", "ban", "can_ho",
+                new BigDecimal("2500000000"), "vnd_tong", new BigDecimal("2500000000"),
+                BigDecimal.ZERO, new BigDecimal("60"), "Địa chỉ", "Quan 1",
+                ViTriToaDo.TOA_DO_MAC_DINH_TPHCM, now.minus(1, ChronoUnit.DAYS), null, "da_duyet", "hoat_dong", false
+        ));
+
+        var clockRef = new java.util.concurrent.atomic.AtomicReference<>(now);
+        Clock controllableClock = new Clock() {
+            @Override
+            public ZoneOffset getZone() { return ZoneOffset.UTC; }
+            @Override
+            public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override
+            public Instant instant() { return clockRef.get(); }
+        };
+
+        var slowLichSuRepo = new InMemoryLichSuXemRepository() {
+            private final java.util.concurrent.atomic.AtomicBoolean slowed = new java.util.concurrent.atomic.AtomicBoolean(false);
+
+            @Override
+            public List<LichSuXem> findByTaiKhoanIdTrongKhoang(UUID taiKhoanId, Instant tuThoiDiem, Instant denThoiDiem) {
+                if (!denThoiDiem.isAfter(now) && slowed.compareAndSet(false, true)) {
+                    // Mô phỏng một truy vấn đọc lịch sử đơn lẻ kéo dài 3 phút (> TTL 2 phút)
+                    for (int minute = 1; minute <= 3; minute++) {
+                        try {
+                            Thread.sleep(45L);
+                        } catch (InterruptedException ignored) {
+                            Thread.currentThread().interrupt();
+                        }
+                        clockRef.set(now.plus(minute, ChronoUnit.MINUTES));
+                    }
+                }
+                return super.findByTaiKhoanIdTrongKhoang(taiKhoanId, tuThoiDiem, denThoiDiem);
+            }
+        };
+        slowLichSuRepo.save(new LichSuXem(UUID.randomUUID(), userId, tinId, now.minusSeconds(10)));
+
+        JobTinhDiemGoiYNenService jobService = new JobTinhDiemGoiYNenService(
+                leaseRepository, slowLichSuRepo, diemGoiYRepository, kiemTraTinAdapter,
+                thuatToanTinhDiem, controllableClock, "worker-slow-query",
+                Duration.ofMinutes(2), 1, 0L, 15L
+        );
+
+        var res = jobService.chayJobMoiPhut();
+        assertTrue(res.thanhCong(), "Heartbeat phải gia hạn lease trong lúc truy vấn đơn lẻ kéo dài 3 phút");
+        assertTrue(diemGoiYRepository.findByTaiKhoanIdAndTinId(userId, tinId).isPresent());
+        assertTrue(leaseRepository.findLastProcessedAt(JobTinhDiemGoiYNenService.TEN_JOB).isPresent());
+    }
+
+    @Test
+    @DisplayName("Fallback cục bộ không tắt khi kho lease đọc phục hồi nhưng chưa có worker nào xử lý thành công qua mốc lỗi")
+    void testFallbackCucBo_KhongTatKhiKhoDocPhucHoiNhungChuaCoLuotThanhCong() {
+        var khoLoiTamThoi = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var flakeyLeaseRepo = new InMemoryJobLeaseRepository() {
+            @Override
+            public Optional<String> acquireLeaseToken(String jobName, String instanceId, Duration duration, Instant currentTime) {
+                if (khoLoiTamThoi.get()) {
+                    throw new RuntimeException("DB lease down");
+                }
+                return super.acquireLeaseToken(jobName, instanceId, duration, currentTime);
+            }
+
+            @Override
+            public boolean recordAcquireFailure(String jobName, String instanceId, Instant failedAt) {
+                if (khoLoiTamThoi.get()) {
+                    throw new RuntimeException("DB lease still down");
+                }
+                return super.recordAcquireFailure(jobName, instanceId, failedAt);
+            }
+
+            @Override
+            public boolean isFallbackActive(String jobName) {
+                if (khoLoiTamThoi.get()) {
+                    throw new RuntimeException("DB lease unreadable");
+                }
+                return super.isFallbackActive(jobName);
+            }
+        };
+
+        var clockRef = new java.util.concurrent.atomic.AtomicReference<>(now);
+        Clock controllableClock = new Clock() {
+            @Override
+            public ZoneOffset getZone() { return ZoneOffset.UTC; }
+            @Override
+            public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override
+            public Instant instant() { return clockRef.get(); }
+        };
+
+        JobTinhDiemGoiYNenService workerA = new JobTinhDiemGoiYNenService(
+                flakeyLeaseRepo, lichSuXemRepository, diemGoiYRepository, kiemTraTinAdapter,
+                thuatToanTinhDiem, controllableClock, "worker-a", Duration.ofMinutes(2), 1, 0L
+        );
+
+        // 1. Cả acquireLeaseToken lẫn recordAcquireFailure đều lỗi -> bật fallback cục bộ tại T = now
+        var failRes = workerA.chayJobMoiPhut();
+        assertFalse(failRes.thanhCong());
+        assertTrue(failRes.daKichHoatFallback());
+        assertTrue(workerA.isDangKichHoatFallback());
+
+        // 2. Kho lease đọc được trở lại (nhưng last_failed_at trống và chưa có lượt nào thành công)
+        khoLoiTamThoi.set(false);
+        assertTrue(workerA.isDangKichHoatFallback(),
+                "Fallback phải tiếp tục bật cho tới khi checkpoint dùng chung vượt qua mốc lỗi cục bộ");
+
+        // 3. Một worker khác xử lý thành công tại T + 60s -> fallback mới được tắt
+        clockRef.set(now.plusSeconds(60));
+        JobTinhDiemGoiYNenService workerB = new JobTinhDiemGoiYNenService(
+                flakeyLeaseRepo, lichSuXemRepository, diemGoiYRepository, kiemTraTinAdapter,
+                thuatToanTinhDiem, controllableClock, "worker-b", Duration.ofMinutes(2), 1, 0L
+        );
+        assertTrue(workerB.chayJobMoiPhut().thanhCong());
+        assertFalse(workerA.isDangKichHoatFallback(),
+                "Khi checkpoint dùng chung đã xử lý qua mốc lỗi thì fallback phải tắt");
     }
 }
