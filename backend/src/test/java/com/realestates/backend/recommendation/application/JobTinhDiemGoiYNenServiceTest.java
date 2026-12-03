@@ -77,11 +77,12 @@ class JobTinhDiemGoiYNenServiceTest {
                 ViTriToaDo.TOA_DO_MAC_DINH_TPHCM, now, null, "da_duyet", "hoat_dong", false
         ));
 
+        // 2. userKhongThayDoi xem tin cách đây 5 phút (ngoài cửa sổ 1 phút, không nằm trong hàng đợi chờ tính)
+        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), userKhongThayDoi, tinId, now.minus(5, ChronoUnit.MINUTES)));
+        lichSuXemRepository.xacNhanDaTinhDiem(lichSuXemRepository.findTaiKhoanCanTinhDiem());
+
         // 1. userCoThayDoi xem tin cách đây 30 giây (nằm trong cửa sổ 1 phút)
         lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), userCoThayDoi, tinId, now.minus(30, ChronoUnit.SECONDS)));
-
-        // 2. userKhongThayDoi xem tin cách đây 5 phút (ngoài cửa sổ 1 phút)
-        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), userKhongThayDoi, tinId, now.minus(5, ChronoUnit.MINUTES)));
 
         // 3. userKhongThayDoi đã có sẵn điểm nền từ trước đó
         diemGoiYRepository.saveAll(List.of(new DiemGoiY(userKhongThayDoi, tinId, new BigDecimal("75.00"), now.minus(5, ChronoUnit.MINUTES))));
@@ -515,11 +516,12 @@ class JobTinhDiemGoiYNenServiceTest {
                 ViTriToaDo.TOA_DO_MAC_DINH_TPHCM, now, null, "da_duyet", "hoat_dong", false
         ));
 
+        // User 2 có tương tác cũ cách đây 10 phút (ngoài cửa sổ 5 phút, không nằm trong hàng đợi chờ tính)
+        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), user2Id, tinId, now.minus(10, ChronoUnit.MINUTES)));
+        lichSuXemRepository.xacNhanDaTinhDiem(lichSuXemRepository.findTaiKhoanCanTinhDiem());
+
         // User 1 có tương tác xem tin cách đây 2 phút (nằm trong cửa sổ 5 phút)
         lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), user1Id, tinId, now.minus(2, ChronoUnit.MINUTES)));
-
-        // User 2 có tương tác cách đây 10 phút (ngoài cửa sổ 5 phút)
-        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), user2Id, tinId, now.minus(10, ChronoUnit.MINUTES)));
 
         // Chạy job với cửa sổ 5 phút
         var ketQua = jobService.chayJobTinhDiemNen(Duration.ofMinutes(5));
@@ -564,9 +566,10 @@ class JobTinhDiemGoiYNenServiceTest {
                 new ViTriToaDo(new BigDecimal("11.0000"), new BigDecimal("106.5000")), now, null, "da_duyet", "hoat_dong", false
         ));
 
+        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), userB, tinCanHoQ1, now.minus(20, ChronoUnit.MINUTES)));
+        lichSuXemRepository.xacNhanDaTinhDiem(lichSuXemRepository.findTaiKhoanCanTinhDiem());
         lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), userA, tinCanHoQ1, now.minus(3, ChronoUnit.MINUTES)));
         lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), userA, tinBietThuCuChi, now.minus(45, ChronoUnit.DAYS)));
-        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), userB, tinCanHoQ1, now.minus(20, ChronoUnit.MINUTES)));
 
         var ketQua = jobService.chayJobTinhDiemNen(Duration.ofMinutes(5));
 
@@ -724,6 +727,8 @@ class JobTinhDiemGoiYNenServiceTest {
                 Mockito.mock(com.realestates.backend.recommendation.domain.JobLeaseRepository.class);
         Mockito.when(brokenLeaseRepo.acquireLeaseToken(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()))
                 .thenThrow(new RuntimeException("Connection refused"));
+        Mockito.when(brokenLeaseRepo.isFallbackActive(JobTinhDiemGoiYNenService.TEN_JOB))
+                .thenThrow(new RuntimeException("Connection refused"));
 
         JobTinhDiemGoiYNenService jobService = new JobTinhDiemGoiYNenService(
                 brokenLeaseRepo, lichSuXemRepository, diemGoiYRepository, kiemTraTinAdapter,
@@ -792,7 +797,9 @@ class JobTinhDiemGoiYNenServiceTest {
     @Test
     @DisplayName("Review Điểm 3: Lượt tính kéo dài hơn thời hạn lease ban đầu vẫn gia hạn theo token và ghi thành công")
     void testTinhDiemDaiHonThoiHanLease_GiaHanTheoTokenVaGhiThanhCong() {
-        UUID userId = UUID.randomUUID();
+        UUID user1 = UUID.randomUUID();
+        UUID user2 = UUID.randomUUID();
+        UUID user3 = UUID.randomUUID();
         UUID tinId = UUID.randomUUID();
         kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(
                 tinId, UUID.randomUUID(), "Căn hộ Q1", "Mô tả", "ban", "can_ho",
@@ -800,7 +807,9 @@ class JobTinhDiemGoiYNenServiceTest {
                 BigDecimal.ZERO, new BigDecimal("50"), "Địa chỉ", "Quan 1",
                 ViTriToaDo.TOA_DO_MAC_DINH_TPHCM, now, null, "da_duyet", "hoat_dong", false
         ));
-        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), userId, tinId, now.minusSeconds(20)));
+        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), user1, tinId, now.minusSeconds(20)));
+        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), user2, tinId, now.minusSeconds(15)));
+        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), user3, tinId, now.minusSeconds(10)));
 
         var mutableNow = new java.util.concurrent.atomic.AtomicReference<>(now);
         Clock advancingClock = new Clock() {
@@ -812,8 +821,8 @@ class JobTinhDiemGoiYNenServiceTest {
         var slowLichSuRepo = new com.realestates.backend.recommendation.infrastructure.InMemoryLichSuXemRepository() {
             @Override
             public List<LichSuXem> findByTaiKhoanIdTrongKhoang(UUID uid, Instant tu, Instant den) {
-                // Giả lập bước tính tốn > 2 phút (vượt quá thoiHanLease ban đầu)
-                mutableNow.set(mutableNow.get().plus(Duration.ofMinutes(3)));
+                // Mỗi user mất 1 phút -> tổng 3 phút > 2 phút thoiHanLease ban đầu, nhưng được gia hạn theo token
+                mutableNow.set(mutableNow.get().plus(Duration.ofMinutes(1)));
                 return lichSuXemRepository.findByTaiKhoanIdTrongKhoang(uid, tu, den);
             }
 
@@ -834,8 +843,9 @@ class JobTinhDiemGoiYNenServiceTest {
         );
         var res = slowJob.chayJobMoiPhut();
         assertTrue(res.thanhCong());
-        assertEquals(1, res.soUserDaTinh());
-        assertFalse(diemGoiYRepository.findByTaiKhoanId(userId).isEmpty());
+        assertEquals(3, res.soUserDaTinh());
+        assertFalse(diemGoiYRepository.findByTaiKhoanId(user1).isEmpty());
+        assertFalse(diemGoiYRepository.findByTaiKhoanId(user3).isEmpty());
     }
 
     @Test
