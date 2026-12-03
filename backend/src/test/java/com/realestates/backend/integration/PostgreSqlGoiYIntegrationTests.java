@@ -311,7 +311,7 @@ class PostgreSqlGoiYIntegrationTests {
                     .setControllerAdvice(new AuthExceptionHandler(), new ListingExceptionHandler())
                     .addFilters(new CsrfAndOriginProtectionFilter(rtPerm, cookieConfig))
                     .build();
-            String runtimeCsrf = rtPerm.taoCsrfTokenChoPhienHienTai(runtimeUser.rawCookie());
+            String runtimeCsrf = rtLifecycle.issueSessionCsrfToken(runtimeUser.rawCookie());
 
             runtimeJdbc.execute("SET ROLE se214_runtime");
             try {

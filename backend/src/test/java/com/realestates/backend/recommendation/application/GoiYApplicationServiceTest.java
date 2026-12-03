@@ -356,6 +356,8 @@ class GoiYApplicationServiceTest {
     @Test
     @DisplayName("Review 4: Một điểm công thức cũ của tin đã ẩn không kéo cả tài khoản về fallback")
     void testDiemCuCuaTinDaAnKhongKeoCaTaiKhoanVeFallback() {
+        when(permissionService.phanGiaiPrincipalTuyChonChoYeuCauCongKhai("valid-cookie"))
+                .thenReturn(Optional.of(principal));
         UUID hidden = UUID.randomUUID();
         UUID near = UUID.randomUUID();
         UUID far = UUID.randomUUID();

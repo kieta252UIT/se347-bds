@@ -99,11 +99,12 @@ class JobTinhDiemGoiYNenServiceTest {
                 ViTriToaDo.TOA_DO_MAC_DINH_TPHCM, now, null, "da_duyet", "hoat_dong", false
         ));
 
+        // User 2 có tương tác cũ cách đây 10 phút (ngoài cửa sổ 5 phút, không nằm trong hàng đợi chờ tính)
+        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), user2Id, tinId, now.minus(10, ChronoUnit.MINUTES)));
+        lichSuXemRepository.xacNhanDaTinhDiem(lichSuXemRepository.findTaiKhoanCanTinhDiem());
+
         // User 1 có tương tác xem tin cách đây 2 phút (nằm trong cửa sổ 5 phút)
         lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), user1Id, tinId, now.minus(2, ChronoUnit.MINUTES)));
-
-        // User 2 có tương tác cách đây 10 phút (ngoài cửa sổ 5 phút)
-        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), user2Id, tinId, now.minus(10, ChronoUnit.MINUTES)));
 
         // Chạy job với cửa sổ 5 phút
         var ketQua = jobService.chayJobTinhDiemNen(Duration.ofMinutes(5));

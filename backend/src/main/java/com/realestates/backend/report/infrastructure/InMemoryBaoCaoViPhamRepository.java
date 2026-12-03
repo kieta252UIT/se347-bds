@@ -1,12 +1,14 @@
 package com.realestates.backend.report.infrastructure;
 
 import com.realestates.backend.auth.domain.MaTranQuyenSprint2;
+import com.realestates.backend.auth.domain.MaTranQuyenSprint2.AnhBangChungBaoCaoTruyCap;
 import com.realestates.backend.auth.domain.TaiKhoan;
 import com.realestates.backend.auth.domain.TrangThaiTaiKhoan;
 import com.realestates.backend.listing.domain.ChuanHoaJson;
 import com.realestates.backend.listing.infrastructure.InMemoryTinDangRepository;
 import com.realestates.backend.listing.infrastructure.InMemoryTinDangRepository.TinLuuTru;
 import com.realestates.backend.report.domain.BaoCaoViPhamRepository;
+import com.realestates.backend.report.domain.AnhBangChungRepository;
 import com.realestates.backend.report.domain.QuyTacGuiBaoCaoViPham;
 import com.realestates.backend.report.domain.QuyTacGuiBaoCaoViPham.KetQuaKiemTraMucTieu;
 import com.realestates.backend.report.dto.BaoCaoGhiKetQua;
@@ -26,7 +28,7 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 @ConditionalOnProperty(name = "app.repository.type", havingValue = "in-memory", matchIfMissing = true)
-public class InMemoryBaoCaoViPhamRepository implements BaoCaoViPhamRepository {
+public class InMemoryBaoCaoViPhamRepository implements BaoCaoViPhamRepository, AnhBangChungRepository {
 
     public static final String TRANG_THAI_DA_DONG = "da_dong";
     public static final String LY_DO_DONG_TIN_DA_XOA = "tin_da_xoa";
@@ -58,12 +60,15 @@ public class InMemoryBaoCaoViPhamRepository implements BaoCaoViPhamRepository {
     }
 
     public record AnhBangChungLuuTru(
-            UUID id,
-            UUID nguoiTaiId,
+            AnhTam tep,
+            Instant taoLuc,
             UUID baoCaoId,
             Integer thuTu,
             String trangThai
     ) {
+        public UUID nguoiTaiId() {
+            return tep.nguoiTaiId();
+        }
     }
 
     public record AuditBaoCaoLuuTru(
@@ -88,6 +93,54 @@ public class InMemoryBaoCaoViPhamRepository implements BaoCaoViPhamRepository {
     public InMemoryBaoCaoViPhamRepository(InMemoryTinDangRepository tinDangRepository) {
         this.tinDangRepository = Objects.requireNonNull(tinDangRepository, "tinDangRepository không được null");
         this.tinDangRepository.dangKyXuLyKhiXoaTin(this::dongBaoCaoChoXuLyKhiXoaTin);
+    }
+
+    @Override
+    public synchronized List<AnhChoDon> chonAnhChoDon(Instant hetHan) {
+        List<AnhChoDon> ketQua = new ArrayList<>();
+        for (var entry : anhBangChungTheoId.entrySet()) {
+            var anh = entry.getValue();
+            if ("tam".equals(anh.trangThai()) && !anh.taoLuc().isAfter(hetHan)) {
+                entry.setValue(new AnhBangChungLuuTru(anh.tep(), anh.taoLuc(), null, null, "cho_don"));
+            } else if (!"cho_don".equals(anh.trangThai())) {
+                continue;
+            }
+            ketQua.add(new AnhChoDon(entry.getKey(), anh.tep().khoaTep()));
+            if (ketQua.size() == 100) break;
+        }
+        return ketQua;
+    }
+
+    @Override
+    public synchronized void xoaMetadataChoDon(UUID id) {
+        anhBangChungTheoId.computeIfPresent(id, (key, anh) -> "cho_don".equals(anh.trangThai()) ? null : anh);
+    }
+
+    @Override
+    public synchronized void luuAnhTam(AnhTam anh) {
+        if (anhBangChungTheoId.putIfAbsent(anh.id(),
+                new AnhBangChungLuuTru(anh, Instant.now(), null, null, MaTranQuyenSprint2.ANH_TAM)) != null) {
+            throw new IllegalStateException("ID ảnh bằng chứng đã tồn tại.");
+        }
+    }
+
+    @Override
+    public synchronized Optional<AnhDeDoc> timAnhDeDoc(UUID id) {
+        AnhBangChungLuuTru anh = anhBangChungTheoId.get(id);
+        if (anh == null) {
+            return Optional.empty();
+        }
+        UUID chuTinId = null;
+        if (anh.baoCaoId() != null) {
+            BaoCaoLuuTru baoCao = baoCaoTheoId.get(anh.baoCaoId());
+            if (baoCao != null && anh.nguoiTaiId().equals(baoCao.nguoiGuiId())) {
+                chuTinId = tinDangRepository.timTinTheoId(baoCao.tinId()).map(TinLuuTru::chuId).orElse(null);
+            }
+        }
+        // Chế độ in-memory chưa lưu phiếu khóa, vì vậy không có căn cứ cấp quyền cho Admin.
+        return Optional.of(new AnhDeDoc(new AnhBangChungBaoCaoTruyCap(
+                anh.trangThai(), anh.nguoiTaiId(), anh.baoCaoId(), chuTinId, false),
+                anh.tep().khoaTep(), anh.tep().mimeType()));
     }
 
     @Override
@@ -212,8 +265,7 @@ public class InMemoryBaoCaoViPhamRepository implements BaoCaoViPhamRepository {
             UUID anhId = anhIds.get(i);
             AnhBangChungLuuTru cu = anhBangChungTheoId.get(anhId);
             anhBangChungTheoId.put(anhId, new AnhBangChungLuuTru(
-                    cu.id(),
-                    cu.nguoiTaiId(),
+                    cu.tep(), cu.taoLuc(),
                     baoCaoId,
                     i + 1,
                     MaTranQuyenSprint2.ANH_DA_GAN
@@ -259,8 +311,7 @@ public class InMemoryBaoCaoViPhamRepository implements BaoCaoViPhamRepository {
                     && MaTranQuyenSprint2.ANH_TAM.equals(anh.trangThai())
                     && anh.baoCaoId() == null) {
                 anhBangChungTheoId.put(anhId, new AnhBangChungLuuTru(
-                        anh.id(),
-                        anh.nguoiTaiId(),
+                        anh.tep(), anh.taoLuc(),
                         null,
                         null,
                         "cho_don"
@@ -303,13 +354,7 @@ public class InMemoryBaoCaoViPhamRepository implements BaoCaoViPhamRepository {
     // Các phương thức hỗ trợ fixture kiểm thử in-memory
     public synchronized UUID luuAnhBangChungTamChoTest(UUID nguoiTaiId) {
         UUID anhId = UUID.randomUUID();
-        anhBangChungTheoId.put(anhId, new AnhBangChungLuuTru(
-                anhId,
-                nguoiTaiId,
-                null,
-                null,
-                MaTranQuyenSprint2.ANH_TAM
-        ));
+        luuAnhTam(new AnhTam(anhId, nguoiTaiId, anhId + ".jpg", "image/jpeg", 1));
         return anhId;
     }
 
