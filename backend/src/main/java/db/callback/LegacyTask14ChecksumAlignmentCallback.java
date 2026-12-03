@@ -5,6 +5,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -12,6 +14,7 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.zip.CRC32;
+import org.flywaydb.core.api.Location;
 import org.flywaydb.core.api.callback.Callback;
 import org.flywaydb.core.api.callback.Context;
 import org.flywaydb.core.api.callback.Event;
@@ -119,6 +122,13 @@ public class LegacyTask14ChecksumAlignmentCallback implements Callback {
             "8", "/db/migration/V8__them_phien_ban_cong_thuc_diem_goi_y.sql"
     );
 
+    private static final Map<String, Integer> VERIFIED_TARGET_CHECKSUMS = Map.of(
+            "2", -1016476533,
+            "5", -1085717160,
+            "7", 165226846,
+            "8", 937026954
+    );
+
     @Override
     public boolean supports(Event event, Context context) {
         return event == Event.BEFORE_VALIDATE;
@@ -141,15 +151,17 @@ public class LegacyTask14ChecksumAlignmentCallback implements Callback {
             }
             for (var entry : LEGACY_CHECKSUMS.entrySet()) {
                 String version = entry.getKey();
-                Integer targetChecksum = currentChecksumFor(version);
-                if (targetChecksum == null) {
+                Integer verifiedChecksum = VERIFIED_TARGET_CHECKSUMS.get(version);
+                Integer resolvedChecksum = currentChecksumFor(context, version);
+                if (verifiedChecksum == null || !verifiedChecksum.equals(resolvedChecksum)) {
+                    // Dừng cập nhật nếu file migration đích đã bị sửa khác checksum chuẩn đã xác minh
                     continue;
                 }
                 for (Integer legacyChecksum : entry.getValue()) {
                     try (PreparedStatement update = connection.prepareStatement(
                             "UPDATE se214.flyway_schema_history SET checksum = ? "
                                     + "WHERE version = ? AND checksum = ? AND success = true")) {
-                        update.setInt(1, targetChecksum);
+                        update.setInt(1, verifiedChecksum);
                         update.setString(2, version);
                         update.setInt(3, legacyChecksum);
                         update.executeUpdate();
@@ -173,10 +185,25 @@ public class LegacyTask14ChecksumAlignmentCallback implements Callback {
         }
     }
 
-    private Integer currentChecksumFor(String version) {
+    private Integer currentChecksumFor(Context context, String version) {
         String resource = CURRENT_RESOURCES.get(version);
         if (resource == null) {
             return null;
+        }
+        String fileName = resource.substring(resource.lastIndexOf('/') + 1);
+        if (context != null && context.getConfiguration() != null && context.getConfiguration().getLocations() != null) {
+            for (Location loc : context.getConfiguration().getLocations()) {
+                if (loc != null && loc.isFileSystem()) {
+                    Path candidate = Path.of(loc.getPath(), fileName);
+                    if (Files.isRegularFile(candidate)) {
+                        try (InputStream stream = Files.newInputStream(candidate)) {
+                            return flywayChecksum(stream);
+                        } catch (IOException ex) {
+                            throw new IllegalStateException("Không thể đọc migration đích " + candidate, ex);
+                        }
+                    }
+                }
+            }
         }
         try (InputStream stream = getClass().getResourceAsStream(resource)) {
             if (stream == null) {
