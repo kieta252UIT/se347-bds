@@ -8,10 +8,13 @@ import com.realestates.backend.auth.domain.PhienXacThuc;
 import com.realestates.backend.auth.infrastructure.DefaultAuthBrowserSessionLifecycleAdapter;
 import com.realestates.backend.auth.infrastructure.PostgreSqlPhienXacThucRepository;
 import com.realestates.backend.auth.infrastructure.PostgreSqlTaiKhoanRepository;
+import com.realestates.backend.recommendation.application.JobTinhDiemGoiYNenService;
+import com.realestates.backend.recommendation.application.ThuatToanTinhDiemGoiY;
 import com.realestates.backend.recommendation.domain.DiemGoiY;
 import com.realestates.backend.recommendation.domain.LichSuXem;
 import com.realestates.backend.recommendation.infrastructure.PostgreSqlDiemGoiYRepository;
 import com.realestates.backend.recommendation.infrastructure.PostgreSqlJobLeaseRepository;
+import com.realestates.backend.recommendation.infrastructure.PostgreSqlKiemTraTinChoGoiYAdapter;
 import com.realestates.backend.recommendation.infrastructure.PostgreSqlLichSuXemRepository;
 import com.realestates.backend.wallet.application.QuanLyGoiDayTinApplicationService;
 import com.realestates.backend.wallet.domain.ViDienTu;
@@ -208,6 +211,12 @@ class FlywayMigrationTests {
 
         execute("INSERT INTO se214.job_lease(job_name, instance_id, lease_until, lease_token) "
                 + "VALUES ('tinh_diem_goi_y', 'worker-cu', CURRENT_TIMESTAMP, 'token-cu')");
+        UUID legacyUser = createAccount();
+        Listing legacyListing = createListing(legacyUser);
+        execute("UPDATE se214.tin_bat_dong_san SET trang_thai='da_duyet', phien_ban_da_duyet_id='"
+                + legacyListing.version() + "' WHERE id='" + legacyListing.id() + "'");
+        execute("INSERT INTO se214.diem_goi_y(tai_khoan_id, tin_id, diem) VALUES ('"
+                + legacyUser + "','" + legacyListing.id() + "', 65)");
 
         copyMigration("V6__them_last_processed_at_cho_job_lease.sql");
         copyMigration("V7__them_trang_thai_can_tinh_goi_y.sql");
@@ -216,6 +225,32 @@ class FlywayMigrationTests {
         assertThat(db.flyway(location).validateWithResult().validationSuccessful).isTrue();
         assertThat(count("SELECT count(*) FROM se214.job_lease "
                 + "WHERE job_name='tinh_diem_goi_y' AND instance_id='worker-cu' AND lease_token='token-cu'")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.diem_goi_y WHERE tai_khoan_id='" + legacyUser
+                + "' AND tin_id='" + legacyListing.id() + "' AND phien_ban_cong_thuc=1")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.goi_y_tai_khoan_can_tinh WHERE tai_khoan_id='"
+                + legacyUser + "'")).isEqualTo(1);
+
+        // Chạy job tính điểm: phải ghi điểm phiên bản 2 rồi mới xóa dấu chờ trong goi_y_tai_khoan_can_tinh
+        Instant now = Instant.now();
+        try (var connection = db.connect()) {
+            JdbcTemplate upgradeJdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+            var jobService = new JobTinhDiemGoiYNenService(
+                    new PostgreSqlJobLeaseRepository(upgradeJdbc),
+                    new PostgreSqlLichSuXemRepository(upgradeJdbc),
+                    new PostgreSqlDiemGoiYRepository(upgradeJdbc),
+                    new PostgreSqlKiemTraTinChoGoiYAdapter(upgradeJdbc),
+                    new ThuatToanTinhDiemGoiY(),
+                    Clock.fixed(now, ZoneOffset.UTC),
+                    "upgrade-worker"
+            );
+            var res = jobService.chayJobTinhDiemNen(Duration.ofMinutes(5));
+            assertThat(res.thanhCong()).isTrue();
+            assertThat(res.soUserDaTinh()).isEqualTo(1);
+        }
+        assertThat(count("SELECT count(*) FROM se214.diem_goi_y WHERE tai_khoan_id='" + legacyUser
+                + "' AND tin_id='" + legacyListing.id() + "' AND phien_ban_cong_thuc=2")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.goi_y_tai_khoan_can_tinh WHERE tai_khoan_id='"
+                + legacyUser + "'")).isZero();
     }
 
     @Test
