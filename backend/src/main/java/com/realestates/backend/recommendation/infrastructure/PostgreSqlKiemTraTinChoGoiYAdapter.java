@@ -215,7 +215,7 @@ public class PostgreSqlKiemTraTinChoGoiYAdapter implements KiemTraTinChoGoiYPort
         }
 
         String giaTongSql = """
-                ROUND(CASE lower(pb.don_vi_gia)
+                ROUND(CASE pb.don_vi_gia
                     WHEN 'vnd_m2' THEN pb.gia_goc * pb.dien_tich_m2
                     WHEN 'vnd_ngay' THEN pb.gia_goc * 30
                     WHEN 'vnd_nam' THEN pb.gia_goc / 12
