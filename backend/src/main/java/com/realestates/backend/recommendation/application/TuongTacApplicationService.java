@@ -2,6 +2,7 @@ package com.realestates.backend.recommendation.application;
 
 import com.realestates.backend.auth.application.CurrentPermissionAndCsrfService;
 import com.realestates.backend.auth.domain.PrincipalPhienHienTai;
+import com.realestates.backend.auth.domain.ThaoTacNghiepVu;
 import com.realestates.backend.listing.exception.ListingNotFoundException;
 import com.realestates.backend.recommendation.domain.LichSuXem;
 import com.realestates.backend.recommendation.domain.LichSuXemRepository;
@@ -75,5 +76,29 @@ public class TuongTacApplicationService {
         lichSuXemRepository.save(lichSu);
 
         return true;
+    }
+
+    /**
+     * Ghi nhận lượt xem qua endpoint POST /api/listings/{listingId}/views với kiểm tra quyền nghiêm ngặt (401/403).
+     */
+    public boolean ghiNhanLuotXem(String rawSessionCookie, UUID tinId) {
+        Objects.requireNonNull(tinId, "tinId không được null");
+        return permissionAndCsrfService.thucThiGhiNhieuTaiKhoanCoKiemLaiQuyenTrongTransaction(
+                rawSessionCookie,
+                ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN,
+                java.util.List.<UUID>of(),
+                () -> null,
+                tinId,
+                ignored -> {},
+                java.util.Map.of(),
+                (principal, accounts) -> {
+                    Instant now = clock.instant();
+                    if (!kiemTraTinPort.kiemTraTinHopLeCongKhai(tinId, now)) {
+                        throw new ListingNotFoundException();
+                    }
+                    lichSuXemRepository.save(LichSuXem.taoMoi(principal.getTaiKhoanId(), tinId, now));
+                    return true;
+                }
+        );
     }
 }
