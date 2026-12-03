@@ -3,18 +3,35 @@ package com.realestates.backend.database;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.realestates.backend.auth.application.CurrentPermissionAndCsrfService;
+import com.realestates.backend.auth.domain.PhienXacThuc;
+import com.realestates.backend.auth.infrastructure.DefaultAuthBrowserSessionLifecycleAdapter;
+import com.realestates.backend.auth.infrastructure.PostgreSqlPhienXacThucRepository;
+import com.realestates.backend.auth.infrastructure.PostgreSqlTaiKhoanRepository;
 import com.realestates.backend.recommendation.domain.DiemGoiY;
 import com.realestates.backend.recommendation.domain.LichSuXem;
 import com.realestates.backend.recommendation.infrastructure.PostgreSqlDiemGoiYRepository;
 import com.realestates.backend.recommendation.infrastructure.PostgreSqlJobLeaseRepository;
 import com.realestates.backend.recommendation.infrastructure.PostgreSqlLichSuXemRepository;
+import com.realestates.backend.wallet.application.QuanLyGoiDayTinApplicationService;
+import com.realestates.backend.wallet.domain.ViDienTu;
+import com.realestates.backend.wallet.dto.KetQuaMuaGoiResponse;
+import com.realestates.backend.wallet.dto.YeuCauMuaGoiRequest;
+import com.realestates.backend.wallet.infrastructure.PostgreSqlGiaoDichViRepository;
+import com.realestates.backend.wallet.infrastructure.PostgreSqlGoiDayTinRepository;
+import com.realestates.backend.wallet.infrastructure.PostgreSqlKiemTraTinAdapter;
+import com.realestates.backend.wallet.infrastructure.PostgreSqlLanMuaGoiRepository;
+import com.realestates.backend.wallet.infrastructure.PostgreSqlViDienTuRepository;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -171,7 +188,8 @@ class FlywayMigrationTests {
     void nextVersionUpgradesExistingDatabaseWithoutLosingData() throws Exception {
         createAccount();
         String location = copyBaseline();
-        Files.writeString(temporaryMigrations.resolve("V99__test_upgrade.sql"),
+        String version = db.flyway().info().current().getVersion() + ".1";
+        Files.writeString(temporaryMigrations.resolve("V" + version + "__test_upgrade.sql"),
                 "ALTER TABLE se214.tai_khoan ADD COLUMN test_upgrade_marker integer NOT NULL DEFAULT 7;");
         assertThat(db.flyway(location).migrate().migrationsExecuted).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.tai_khoan WHERE test_upgrade_marker=7")).isEqualTo(1);
@@ -407,16 +425,84 @@ class FlywayMigrationTests {
         assertThat(count("SELECT so_tin_moi FROM se214.han_muc_thang")).isEqualTo(3);
     }
 
-    private String copyBaseline() throws Exception {
-        copyMigration("V1__khoi_tao_schema_sprint_1.sql");
-        copyMigration("V2__thiet_ke_goi_y_va_job_lease.sql");
-        copyMigrationIfExists("V3__bao_cao_vi_pham_yeu_cau_khoa_va_quan_tri.sql");
-        copyMigrationIfExists("V4__vi_dien_tu_so_giao_dich_va_lan_mua_goi.sql");
-        copyMigrationIfExists("V5__them_fencing_token_cho_job_lease.sql");
-        copyMigrationIfExists("V6__them_last_processed_at_cho_job_lease.sql");
-        copyMigrationIfExists("V7__them_trang_thai_can_tinh_goi_y.sql");
-        copyMigrationIfExists("V8__them_phien_ban_cong_thuc_diem_goi_y.sql");
-        return "filesystem:" + temporaryMigrations.toAbsolutePath().toString().replace('\\', '/');
+    @Test
+    void runtimeRoleCanPurchasePackageWithWallet() throws Exception {
+        ensureRuntimeRole();
+        applyRuntimeGrants();
+        UUID owner = createAccount();
+        execute("UPDATE se214.tai_khoan SET email_da_xac_minh=true WHERE id='" + owner + "'");
+        Listing listing = createListing(owner);
+        execute("UPDATE se214.tin_bat_dong_san SET trang_thai='da_duyet' WHERE id='" + listing.id() + "'");
+        Instant now = Instant.now();
+
+        KetQuaMuaGoiResponse ketQua;
+        try (var connection = db.connect()) {
+            SingleConnectionDataSource runtimeDataSource = new SingleConnectionDataSource(connection, true);
+            JdbcTemplate runtimeJdbc = new JdbcTemplate(runtimeDataSource);
+            PostgreSqlTaiKhoanRepository tkRepo = new PostgreSqlTaiKhoanRepository(runtimeJdbc);
+            PostgreSqlPhienXacThucRepository phienRepo = new PostgreSqlPhienXacThucRepository(runtimeJdbc);
+            DefaultAuthBrowserSessionLifecycleAdapter sessionLifecycle = new DefaultAuthBrowserSessionLifecycleAdapter(
+                    "TEST_CSRF_HMAC_SECRET_KEY_32_BYTES_MINIMUM",
+                    phienRepo
+            );
+            CurrentPermissionAndCsrfService permissionService = new CurrentPermissionAndCsrfService(
+                    tkRepo,
+                    phienRepo,
+                    sessionLifecycle,
+                    List.of("https://localhost")
+            );
+            PostgreSqlKiemTraTinAdapter tinAdapter = new PostgreSqlKiemTraTinAdapter(runtimeJdbc);
+            PostgreSqlViDienTuRepository viRepo = new PostgreSqlViDienTuRepository(runtimeJdbc);
+            PostgreSqlGiaoDichViRepository gdRepo = new PostgreSqlGiaoDichViRepository(runtimeJdbc);
+            PostgreSqlGoiDayTinRepository goiRepo = new PostgreSqlGoiDayTinRepository(runtimeJdbc);
+            PostgreSqlLanMuaGoiRepository lanMuaRepo = new PostgreSqlLanMuaGoiRepository(runtimeJdbc);
+            QuanLyGoiDayTinApplicationService service = new QuanLyGoiDayTinApplicationService(
+                    permissionService,
+                    tkRepo,
+                    tinAdapter,
+                    viRepo,
+                    gdRepo,
+                    goiRepo,
+                    lanMuaRepo,
+                    Clock.fixed(now, ZoneOffset.UTC)
+            );
+
+            String rawCookie = sessionLifecycle.generateRawSessionCookie();
+            phienRepo.save(PhienXacThuc.taoPhienMoi(
+                    UUID.randomUUID(),
+                    owner,
+                    sessionLifecycle.hashSessionCookie(rawCookie),
+                    0L,
+                    now,
+                    UUID.randomUUID(),
+                    "acc".getBytes(StandardCharsets.UTF_8),
+                    "ref".getBytes(StandardCharsets.UTF_8),
+                    now.plusSeconds(3600),
+                    "v1"
+            ));
+            ViDienTu vi = viRepo.createIfAbsent(owner).congTien(new BigDecimal("500000"), now);
+            viRepo.save(vi);
+
+            runtimeJdbc.execute("SET ROLE se214_runtime");
+            try {
+                ketQua = service.muaGoi(
+                        rawCookie,
+                        listing.id(),
+                        "RUNTIME_SMOKE_" + owner,
+                        new YeuCauMuaGoiRequest("7_ngay", null, false)
+                );
+            } finally {
+                runtimeJdbc.execute("RESET ROLE");
+            }
+        }
+
+        assertThat(ketQua.thanhCong()).isTrue();
+        assertThat(ketQua.soDuConLaiVnd()).isEqualByComparingTo("451000");
+        assertThat(count("SELECT so_du_vnd FROM se214.vi_dien_tu WHERE tai_khoan_id='" + owner + "'")).isEqualTo(451000);
+        assertThat(count("SELECT count(*) FROM se214.giao_dich_vi WHERE loai='mua_goi' AND ma_y_dinh='RUNTIME_SMOKE_" + owner + "'")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.lan_mua_goi")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.goi_day_tin WHERE tin_id='" + listing.id() + "'")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.nhat_ky_kiem_toan WHERE tin_id='" + listing.id() + "' AND hanh_dong='mua_goi'")).isEqualTo(1);
     }
 
     private void ensureRuntimeRole() throws SQLException {
@@ -427,9 +513,7 @@ class FlywayMigrationTests {
             exists = result.getBoolean(1);
         }
         if (!exists) {
-            try (var connection = db.connect(); var statement = connection.createStatement()) {
-                statement.execute("CREATE ROLE se214_runtime NOLOGIN");
-            }
+            execute("CREATE ROLE se214_runtime NOLOGIN");
         }
     }
 
@@ -438,9 +522,20 @@ class FlywayMigrationTests {
         String sql = Files.readString(script).lines()
                 .filter(line -> !line.trim().startsWith("\\"))
                 .collect(java.util.stream.Collectors.joining("\n"));
-        try (var connection = db.connect(); var statement = connection.createStatement()) {
-            statement.execute(sql);
+        execute(sql);
+    }
+
+    private String temporaryLocation() {
+        return "filesystem:" + temporaryMigrations.toAbsolutePath().toString().replace('\\', '/');
+    }
+
+    private String copyBaseline() throws Exception {
+        for (var migration : db.flyway().info().applied()) {
+            if (migration.getVersion() != null) {
+                copyMigration(migration.getScript());
+            }
         }
+        return temporaryLocation();
     }
 
     private void copyMigration(String fileName) throws Exception {

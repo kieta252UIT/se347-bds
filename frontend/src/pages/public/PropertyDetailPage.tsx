@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
+import { ReportListingModal } from "@/components/property/ReportListingModal";
 import { searchService } from "@/services/searchService";
 import { favoriteService } from "@/services/favoriteService";
 import { mockProperties } from "@/data/mockProperties";
@@ -169,9 +170,17 @@ function formatDateTimeVi(isoString: string): string {
 
 export function PropertyDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const navigate = useNavigate();
   const location = useLocation();
-  const { isAuthenticated, user } = useAuth();
+  const navigate = useNavigate();
+  const { isAuthenticated, isUser, user } = useAuth();
+
+  const statePreview = (
+    location.state as { previewMyListing?: MyListingItem } | null
+  )?.previewMyListing;
+  const matchedMyListing =
+    statePreview && String(statePreview.id) === String(id)
+      ? statePreview
+      : undefined;
 
   const [listing, setListing] = useState<TinCongKhaiDto | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -202,21 +211,25 @@ export function PropertyDetailPage() {
         if (!active) return;
         setListing(data);
         setIsLoading(false);
+        if (
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+            id
+          ) &&
+          isAuthenticated &&
+          isUser &&
+          user?.emailDaXacMinh
+        ) {
+          searchService.recordListingView(id).catch((err) => {
+            console.warn("Không thể ghi nhận lượt xem tin:", err);
+          });
+        }
       })
       .catch((err: unknown) => {
         if (!active) return;
         const status = (err as { response?: { status?: number } })?.response
           ?.status;
 
-        // 1. Kiểm tra nếu người dùng bấm xem từ trang Quản lý tin đăng cá nhân (/quan-ly-tin)
-        const statePreview = (
-          location.state as { previewMyListing?: MyListingItem } | null
-        )?.previewMyListing;
-        const matchedMyListing =
-          statePreview && String(statePreview.id) === String(id)
-            ? statePreview
-            : undefined;
-
+        // Giữ preview được truyền từ trang quản lý tin của chính người dùng.
         if (matchedMyListing) {
           setListing(
             buildTinFromMyListing(matchedMyListing, {
@@ -228,7 +241,7 @@ export function PropertyDetailPage() {
           return;
         }
 
-        // 2. Nếu là ID số của dữ liệu mẫu minh họa khi xem demo
+        // Nếu là ID số của dữ liệu mẫu minh họa khi xem demo
         if (/^\d+$/.test(id)) {
           const demo = buildDemoTinCongKhai(Number(id));
           if (demo) {
@@ -251,7 +264,15 @@ export function PropertyDetailPage() {
     return () => {
       active = false;
     };
-  }, [id, location.state, user?.hoTen, user?.soDienThoai]);
+  }, [
+    id,
+    isAuthenticated,
+    isUser,
+    matchedMyListing,
+    user?.emailDaXacMinh,
+    user?.hoTen,
+    user?.soDienThoai,
+  ]);
 
   // Kiểm tra trạng thái đã lưu trong danh sách yêu thích (đọc đủ các trang ngoài 50 mục đầu - M14)
   useEffect(() => {
@@ -759,6 +780,20 @@ export function PropertyDetailPage() {
                   ? "Đã lưu vào tin yêu thích (Bỏ lưu)"
                   : "Lưu vào danh sách yêu thích"}
               </button>
+              {(!isAuthenticated || isUser) && !matchedMyListing && !/^\d+$/.test(String(listing.id)) && (
+                <ReportListingModal
+                  key={`${listing.id}:${user?.id ?? "guest"}`}
+                  listingId={String(listing.id)}
+                  listingTitle={noiDung.tieuDe}
+                  onOpen={() => {
+                    if (isAuthenticated) return true;
+                    navigate("/dang-nhap", {
+                      state: { from: { pathname: `/tin-dang/${listing.id}` } },
+                    });
+                    return false;
+                  }}
+                />
+              )}
             </div>
 
             <div className="pdp-safety-note">
