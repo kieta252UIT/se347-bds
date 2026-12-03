@@ -109,6 +109,8 @@ class FlywayMigrationTests {
                 .isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='8' AND success"))
                 .isEqualTo(1);
+        ensureRuntimeRole();
+        applyRuntimeGrants();
         assertThat(count("""
                 SELECT count(*) FROM (VALUES
                     (has_table_privilege('se214_runtime','se214.lich_su_xem','INSERT')),

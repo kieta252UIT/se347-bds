@@ -125,6 +125,17 @@ public class PostgreSqlKiemTraTinChoGoiYAdapter implements KiemTraTinChoGoiYPort
         List<Object> params = new ArrayList<>();
         params.add(Timestamp.from(now));
 
+        if (tieuChi != null) {
+            sql.append("""
+                     AND NOT EXISTS (
+                         SELECT 1 FROM se214.goi_day_tin g
+                         WHERE g.tin_id = t.id
+                           AND g.trang_thai = 'dang_hoat_dong'
+                           AND g.het_han_luc > ?
+                     )""");
+            params.add(Timestamp.from(now));
+        }
+
         buildFilterSql(sql, params, tieuChi);
 
         sql.append(" ORDER BY t.ngay_dang DESC");
@@ -246,6 +257,24 @@ public class PostgreSqlKiemTraTinChoGoiYAdapter implements KiemTraTinChoGoiYPort
         if (tieuChi.coLocKhuVuc()) {
             sql.append(" AND pb.khu_vuc = ?");
             params.add(tieuChi.khuVuc());
+        }
+
+        String giaTongSql = """
+                ROUND(CASE pb.don_vi_gia
+                    WHEN 'vnd_m2' THEN pb.gia_goc * pb.dien_tich_m2
+                    WHEN 'vnd_ngay' THEN pb.gia_goc * 30
+                    WHEN 'vnd_nam' THEN pb.gia_goc / 12
+                    WHEN 'vnd_m2_ngay' THEN pb.gia_goc * pb.dien_tich_m2 * 30
+                    WHEN 'vnd_m2_thang' THEN pb.gia_goc * pb.dien_tich_m2
+                    ELSE pb.gia_goc
+                END, 2)""";
+        if (tieuChi.giaMinVnd() != null) {
+            sql.append(" AND ").append(giaTongSql).append(" >= ?");
+            params.add(tieuChi.giaMinVnd());
+        }
+        if (tieuChi.giaMaxVnd() != null) {
+            sql.append(" AND ").append(giaTongSql).append(" <= ?");
+            params.add(tieuChi.giaMaxVnd());
         }
     }
 

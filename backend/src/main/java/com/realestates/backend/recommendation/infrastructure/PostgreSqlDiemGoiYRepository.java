@@ -65,10 +65,12 @@ public class PostgreSqlDiemGoiYRepository implements DiemGoiYRepository {
             return;
         }
         String sql = """
-                INSERT INTO se214.diem_goi_y (tai_khoan_id, tin_id, diem, cap_nhat_luc)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO se214.diem_goi_y (tai_khoan_id, tin_id, diem, cap_nhat_luc, phien_ban_cong_thuc)
+                VALUES (?, ?, ?, ?, 2)
                 ON CONFLICT (tai_khoan_id, tin_id)
-                DO UPDATE SET diem = EXCLUDED.diem, cap_nhat_luc = EXCLUDED.cap_nhat_luc
+                DO UPDATE SET diem = EXCLUDED.diem,
+                              cap_nhat_luc = EXCLUDED.cap_nhat_luc,
+                              phien_ban_cong_thuc = 2
                 """;
         jdbcTemplate.update(
                 sql,
