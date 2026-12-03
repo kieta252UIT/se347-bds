@@ -366,7 +366,9 @@ class PostgreSqlGoiYIntegrationTests {
 
         Thread txThread = new Thread(() -> {
             try {
-                new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                var jdbcTxManager = new org.springframework.jdbc.datasource.DataSourceTransactionManager(
+                        java.util.Objects.requireNonNull(jdbc.getDataSource()));
+                new TransactionTemplate(jdbcTxManager).executeWithoutResult(status -> {
                     lichSuXemRepository.save(LichSuXem.taoMoi(viewUserId, tinId, t1));
                     // Tài khoản favUser chưa từng có lượt xem: chỉ đi qua YeuThichService.luu()
                     yeuThichService.luu(favUser.rawCookie(), tinId.toString());
