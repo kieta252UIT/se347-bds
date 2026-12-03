@@ -108,42 +108,7 @@ class FlywayMigrationTests {
     void upgradeFromOldV2WithLegacyScoresEnqueuesRecomputeAndValidates() throws Exception {
         db.resetSchema();
         copyMigration("V1__khoi_tao_schema_sprint_1.sql");
-        // Dùng bản SQL lịch sử cố định của V2 trước khi tách V5..V9
-        Files.writeString(temporaryMigrations.resolve("V2__thiet_ke_goi_y_va_job_lease.sql"), """
-                CREATE TABLE IF NOT EXISTS se214.diem_goi_y (
-                    tai_khoan_id uuid NOT NULL REFERENCES se214.tai_khoan(id) ON DELETE CASCADE,
-                    tin_id uuid NOT NULL REFERENCES se214.tin_bat_dong_san(id) ON DELETE CASCADE,
-                    diem numeric NOT NULL CHECK (
-                        diem >= 0 AND diem <= 100
-                        AND diem::text NOT IN ('NaN', 'Infinity', '-Infinity')
-                    ),
-                    cap_nhat_luc timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    PRIMARY KEY (tai_khoan_id, tin_id)
-                );
-
-                CREATE INDEX IF NOT EXISTS ix_diem_goi_y_diem
-                    ON se214.diem_goi_y(tai_khoan_id, diem DESC);
-
-                CREATE TABLE IF NOT EXISTS se214.lich_su_xem (
-                    id uuid PRIMARY KEY,
-                    tai_khoan_id uuid NOT NULL REFERENCES se214.tai_khoan(id) ON DELETE CASCADE,
-                    tin_id uuid NOT NULL REFERENCES se214.tin_bat_dong_san(id) ON DELETE CASCADE,
-                    thoi_diem_xem timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
-                );
-
-                CREATE INDEX IF NOT EXISTS ix_lich_su_xem_tai_khoan
-                    ON se214.lich_su_xem(tai_khoan_id, thoi_diem_xem DESC);
-
-                CREATE INDEX IF NOT EXISTS ix_lich_su_xem_thoi_diem
-                    ON se214.lich_su_xem(thoi_diem_xem);
-
-                CREATE TABLE IF NOT EXISTS se214.job_lease (
-                    job_name text PRIMARY KEY,
-                    instance_id text NOT NULL,
-                    lease_until timestamptz NOT NULL,
-                    last_heartbeat timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
-                );
-                """);
+        copyMigration("V2__thiet_ke_goi_y_va_job_lease.sql");
         copyMigration("V3__bao_cao_vi_pham_yeu_cau_khoa_va_quan_tri.sql");
         copyMigration("V4__vi_dien_tu_so_giao_dich_va_lan_mua_goi.sql");
         String location = temporaryLocation();
