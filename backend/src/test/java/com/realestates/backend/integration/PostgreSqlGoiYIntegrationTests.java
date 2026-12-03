@@ -390,16 +390,23 @@ class PostgreSqlGoiYIntegrationTests {
         jdbc.update("DELETE FROM se214.job_lease WHERE job_name = ?", jobName);
         jdbc.update("DELETE FROM se214.goi_y_tai_khoan_can_tinh");
         jdbc.update("DELETE FROM se214.diem_goi_y WHERE tai_khoan_id IN (?, ?)", viewUserId, favUserId);
+        assertThat(diemGoiYRepository.findTaiKhoanCanTinhLai()).isEmpty();
 
         txThread.start();
         assertThat(inserted.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(failure.get()).isNull();
+        assertThat(diemGoiYRepository.findTaiKhoanCanTinhLai()).isEmpty();
 
         var jobAtT2 = new com.realestates.backend.recommendation.application.JobTinhDiemGoiYNenService(
                 jobLeaseRepository, lichSuXemRepository, diemGoiYRepository, adapter,
                 new ThuatToanTinhDiemGoiY(), Clock.fixed(t2, ZoneOffset.UTC), "worker-t2");
         var resT2 = jobAtT2.chayJobTinhDiemNen(java.time.Duration.ofMinutes(5));
         assertThat(resT2.thanhCong()).isTrue();
-        assertThat(resT2.soUserDaTinh()).isZero();
+        assertThat(resT2.soUserDaTinh())
+                .as("queue=%s, views=%s",
+                        diemGoiYRepository.findTaiKhoanCanTinhLai(),
+                        lichSuXemRepository.findTaiKhoanCoTuongTacTrongKhoang(t2.minusSeconds(300), t2))
+                .isZero();
         assertThat(jobLeaseRepository.findLastProcessedAt(jobName)).contains(t2);
 
         jobAdvanced.countDown();
