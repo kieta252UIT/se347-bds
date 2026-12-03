@@ -109,6 +109,8 @@ class FlywayMigrationTests {
                 .isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='9' AND success"))
                 .isEqualTo(1);
+        ensureRuntimeRole();
+        applyRuntimeGrants();
         assertThat(count("""
                 SELECT count(*) FROM (VALUES
                     (has_table_privilege('se214_runtime','se214.lich_su_xem','INSERT')),
@@ -423,7 +425,8 @@ class FlywayMigrationTests {
         copyMigration("V6__them_last_processed_at_cho_job_lease.sql");
         copyMigration("V7__them_trang_thai_can_tinh_goi_y.sql");
         copyMigration("V8__them_phien_ban_cong_thuc_diem_goi_y.sql");
-        assertThat(db.flyway(location).migrate().migrationsExecuted).isEqualTo(3);
+        copyMigration("V9__bo_sung_ngay_xem_lich_su_xem.sql");
+        assertThat(db.flyway(location).migrate().migrationsExecuted).isEqualTo(4);
         assertThat(db.flyway(location).validateWithResult().validationSuccessful).isTrue();
         assertThat(count("SELECT count(*) FROM se214.job_lease "
                 + "WHERE job_name='tinh_diem_goi_y' AND instance_id='worker-cu' AND lease_token='token-cu'")).isEqualTo(1);
