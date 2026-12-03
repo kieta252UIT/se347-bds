@@ -4,8 +4,11 @@ import com.realestates.backend.recommendation.domain.LichSuXem;
 import com.realestates.backend.recommendation.domain.LichSuXemRepository;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
@@ -15,11 +18,15 @@ import org.springframework.stereotype.Repository;
 public class InMemoryLichSuXemRepository implements LichSuXemRepository {
 
     private final CopyOnWriteArrayList<LichSuXem> store = new CopyOnWriteArrayList<>();
+    private final ConcurrentHashMap<UUID, Long> taiKhoanCanTinh = new ConcurrentHashMap<>();
 
     @Override
     public void save(LichSuXem lichSu) {
         if (lichSu != null) {
             store.add(lichSu);
+            if (lichSu.taiKhoanId() != null) {
+                taiKhoanCanTinh.merge(lichSu.taiKhoanId(), 1L, Long::sum);
+            }
         }
     }
 
@@ -58,7 +65,25 @@ public class InMemoryLichSuXemRepository implements LichSuXemRepository {
                 .toList();
     }
 
+    @Override
+    public Map<UUID, Long> findTaiKhoanCanTinhDiem() {
+        return new LinkedHashMap<>(taiKhoanCanTinh);
+    }
+
+    @Override
+    public void xacNhanDaTinhDiem(Map<UUID, Long> daXuLyTheoPhienBan) {
+        if (daXuLyTheoPhienBan == null || daXuLyTheoPhienBan.isEmpty()) {
+            return;
+        }
+        for (Map.Entry<UUID, Long> entry : daXuLyTheoPhienBan.entrySet()) {
+            if (entry.getKey() != null && entry.getValue() != null) {
+                taiKhoanCanTinh.remove(entry.getKey(), entry.getValue());
+            }
+        }
+    }
+
     public void clear() {
         store.clear();
+        taiKhoanCanTinh.clear();
     }
 }

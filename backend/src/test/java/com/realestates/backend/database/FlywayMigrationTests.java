@@ -52,7 +52,7 @@ class FlywayMigrationTests {
         assertThat(names).contains("tai_khoan", "phien_xac_thuc", "tin_bat_dong_san",
                 "phien_ban_tin", "anh_tin", "han_muc_thang", "yeu_thich_tin", "goi_day_tin",
                 "su_kien_goi", "bao_cao_vi_pham", "yeu_cau_ghi", "nhat_ky_kiem_toan",
-                "diem_goi_y", "lich_su_xem", "job_lease",
+                "diem_goi_y", "lich_su_xem", "goi_y_tai_khoan_can_tinh", "job_lease",
                 "anh_bang_chung", "thong_bao", "su_kien_vi_pham", "yeu_cau_khoa_tai_khoan",
                 "vi_dien_tu", "giao_dich_vi", "lan_mua_goi");
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='1' AND success"))
@@ -66,6 +66,8 @@ class FlywayMigrationTests {
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='5' AND success"))
                 .isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='6' AND success"))
+                .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='7' AND success"))
                 .isEqualTo(1);
         assertThat(db.flyway().validateWithResult().validationSuccessful).isTrue();
     }
@@ -85,7 +87,8 @@ class FlywayMigrationTests {
 
         copyMigration("V5__them_fencing_token_cho_job_lease.sql");
         copyMigration("V6__them_last_processed_at_cho_job_lease.sql");
-        assertThat(db.flyway(location).migrate().migrationsExecuted).isEqualTo(2);
+        copyMigration("V7__them_trang_thai_can_tinh_goi_y.sql");
+        assertThat(db.flyway(location).migrate().migrationsExecuted).isEqualTo(3);
         assertThat(db.flyway(location).validateWithResult().validationSuccessful).isTrue();
         assertThat(count("SELECT count(*) FROM se214.job_lease "
                 + "WHERE job_name='JOB_TINH_DIEM_GOI_Y' AND instance_id='worker-cu' AND lease_token IS NOT NULL")).isEqualTo(1);

@@ -334,16 +334,16 @@ public class GoiYApplicationService {
         if (taiKhoanId == null) {
             return Collections.emptyMap();
         }
-        // AC-03.3: Nếu Job nền đang ở trạng thái lỗi / Fallback (trên instance hoặc trong kho dùng chung) -> kích hoạt Fallback hợp lệ "Gần trước, mới sau"
-        if ((trangThaiJobPort != null && trangThaiJobPort.isDangKichHoatFallback())
-                || (jobLeaseRepository != null && jobLeaseRepository.isFallbackActive(JobTinhDiemGoiYNenService.TEN_JOB))) {
-            return Collections.emptyMap();
-        }
         try {
+            // AC-03.3: Nếu Job nền đang ở trạng thái lỗi / Fallback (trên instance hoặc trong kho dùng chung) -> kích hoạt Fallback hợp lệ "Gần trước, mới sau"
+            if ((trangThaiJobPort != null && trangThaiJobPort.isDangKichHoatFallback())
+                    || (jobLeaseRepository != null && jobLeaseRepository.isFallbackActive(JobTinhDiemGoiYNenService.TEN_JOB))) {
+                return Collections.emptyMap();
+            }
             return diemGoiYRepository.findByTaiKhoanId(taiKhoanId).stream()
                     .collect(Collectors.toMap(DiemGoiY::tinId, DiemGoiY::diem, (d1, d2) -> d1));
         } catch (Exception e) {
-            // AC-03.3: Job nền lỗi hoặc sự cố điểm nền -> Fallback hợp lệ gần trước, mới sau
+            // AC-03.3: Job nền lỗi hoặc sự cố kho lease/điểm nền -> Fallback hợp lệ gần trước, mới sau
             return Collections.emptyMap();
         }
     }

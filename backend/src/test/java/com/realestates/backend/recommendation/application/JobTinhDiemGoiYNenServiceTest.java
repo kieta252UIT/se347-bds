@@ -788,4 +788,143 @@ class JobTinhDiemGoiYNenServiceTest {
         assertEquals(0, resFalse.soLanRetry());
         Mockito.verify(spyDiemRepo, Mockito.times(2)).saveAll(Mockito.any());
     }
+
+    @Test
+    @DisplayName("Review Điểm 3: Lượt tính kéo dài hơn thời hạn lease ban đầu vẫn gia hạn theo token và ghi thành công")
+    void testTinhDiemDaiHonThoiHanLease_GiaHanTheoTokenVaGhiThanhCong() {
+        UUID userId = UUID.randomUUID();
+        UUID tinId = UUID.randomUUID();
+        kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(
+                tinId, UUID.randomUUID(), "Căn hộ Q1", "Mô tả", "ban", "can_ho",
+                new BigDecimal("2000000000"), "vnd_tong", new BigDecimal("2000000000"),
+                BigDecimal.ZERO, new BigDecimal("50"), "Địa chỉ", "Quan 1",
+                ViTriToaDo.TOA_DO_MAC_DINH_TPHCM, now, null, "da_duyet", "hoat_dong", false
+        ));
+        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), userId, tinId, now.minusSeconds(20)));
+
+        var mutableNow = new java.util.concurrent.atomic.AtomicReference<>(now);
+        Clock advancingClock = new Clock() {
+            @Override public java.time.ZoneId getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() { return mutableNow.get(); }
+        };
+
+        var slowLichSuRepo = new com.realestates.backend.recommendation.infrastructure.InMemoryLichSuXemRepository() {
+            @Override
+            public List<LichSuXem> findByTaiKhoanIdTrongKhoang(UUID uid, Instant tu, Instant den) {
+                // Giả lập bước tính tốn > 2 phút (vượt quá thoiHanLease ban đầu)
+                mutableNow.set(mutableNow.get().plus(Duration.ofMinutes(3)));
+                return lichSuXemRepository.findByTaiKhoanIdTrongKhoang(uid, tu, den);
+            }
+
+            @Override
+            public java.util.Map<UUID, Long> findTaiKhoanCanTinhDiem() {
+                return lichSuXemRepository.findTaiKhoanCanTinhDiem();
+            }
+
+            @Override
+            public void xacNhanDaTinhDiem(java.util.Map<UUID, Long> daXuLyTheoPhienBan) {
+                lichSuXemRepository.xacNhanDaTinhDiem(daXuLyTheoPhienBan);
+            }
+        };
+
+        JobTinhDiemGoiYNenService slowJob = new JobTinhDiemGoiYNenService(
+                leaseRepository, slowLichSuRepo, diemGoiYRepository, kiemTraTinAdapter,
+                thuatToanTinhDiem, advancingClock, "worker-slow", Duration.ofMinutes(2), 1, 0L
+        );
+        var res = slowJob.chayJobMoiPhut();
+        assertTrue(res.thanhCong());
+        assertEquals(1, res.soUserDaTinh());
+        assertFalse(diemGoiYRepository.findByTaiKhoanId(userId).isEmpty());
+    }
+
+    @Test
+    @DisplayName("Review Điểm 5: Instance A từng bật fallback cục bộ sẽ tự phục hồi khi worker B xử lý thành công")
+    void testInstanceALoiNhungWorkerBPhucHoi_InstanceAKhongGiuFallback() {
+        UUID userId = UUID.randomUUID();
+        UUID tinId = UUID.randomUUID();
+        kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(
+                tinId, UUID.randomUUID(), "Căn hộ Q1", "Mô tả", "ban", "can_ho",
+                new BigDecimal("2000000000"), "vnd_tong", new BigDecimal("2000000000"),
+                BigDecimal.ZERO, new BigDecimal("50"), "Địa chỉ", "Quan 1",
+                ViTriToaDo.TOA_DO_MAC_DINH_TPHCM, now, null, "da_duyet", "hoat_dong", false
+        ));
+        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), userId, tinId, now.minusSeconds(20)));
+
+        var failingTinPort = Mockito.mock(KiemTraTinChoGoiYPort.class);
+        Mockito.when(failingTinPort.layDanhSachTinCongKhaiHopLe(Mockito.any(), Mockito.any()))
+                .thenThrow(new RuntimeException("DB tin tạm lỗi"));
+
+        JobTinhDiemGoiYNenService workerA = new JobTinhDiemGoiYNenService(
+                leaseRepository, lichSuXemRepository, diemGoiYRepository, failingTinPort,
+                thuatToanTinhDiem, fixedClock, "worker-A", Duration.ofMinutes(2), 2, 0L
+        );
+        var failRes = workerA.chayJobMoiPhut();
+        assertFalse(failRes.thanhCong());
+        assertTrue(workerA.isDangKichHoatFallback());
+
+        JobTinhDiemGoiYNenService workerB = new JobTinhDiemGoiYNenService(
+                leaseRepository, lichSuXemRepository, diemGoiYRepository, kiemTraTinAdapter,
+                thuatToanTinhDiem, Clock.fixed(now.plusSeconds(30), ZoneOffset.UTC), "worker-B", Duration.ofMinutes(2), 2, 0L
+        );
+        var recoverRes = workerB.chayJobMoiPhut();
+        assertTrue(recoverRes.thanhCong());
+        assertFalse(workerA.isDangKichHoatFallback(),
+                "Instance A phải đọc trạng thái dùng chung và tắt fallback sau khi worker B phục hồi");
+    }
+
+    @Test
+    @DisplayName("Review Điểm 6: Lỗi đọc checkpoint sau khi lấy lease được retry, phục hồi hoặc nhả lease khi hết lượt thử")
+    void testLoiDocCheckpointSauKhiLayLease_RetryPhucHoiVaHetLuotThiNhaLease() {
+        UUID userId = UUID.randomUUID();
+        UUID tinId = UUID.randomUUID();
+        kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(
+                tinId, UUID.randomUUID(), "Căn hộ Q1", "Mô tả", "ban", "can_ho",
+                new BigDecimal("2000000000"), "vnd_tong", new BigDecimal("2000000000"),
+                BigDecimal.ZERO, new BigDecimal("50"), "Địa chỉ", "Quan 1",
+                ViTriToaDo.TOA_DO_MAC_DINH_TPHCM, now, null, "da_duyet", "hoat_dong", false
+        ));
+        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), userId, tinId, now.minusSeconds(20)));
+
+        // Ca 1: Lỗi tạm thời ở lần đọc checkpoint đầu tiên, phục hồi ở lần retry thứ 2
+        var cpCalls = new java.util.concurrent.atomic.AtomicInteger(0);
+        var transientLeaseRepo = new InMemoryJobLeaseRepository() {
+            @Override
+            public Optional<Instant> findLastProcessedAt(String jobName) {
+                if (cpCalls.incrementAndGet() == 1) {
+                    throw new RuntimeException("Transient checkpoint error");
+                }
+                return super.findLastProcessedAt(jobName);
+            }
+        };
+        JobTinhDiemGoiYNenService transientJob = new JobTinhDiemGoiYNenService(
+                transientLeaseRepo, lichSuXemRepository, diemGoiYRepository, kiemTraTinAdapter,
+                thuatToanTinhDiem, fixedClock, "worker-cp-transient", Duration.ofMinutes(2), 3, 0L
+        );
+        var transientRes = transientJob.chayJobMoiPhut();
+        assertTrue(transientRes.thanhCong());
+        assertEquals(1, transientRes.soLanRetry());
+        assertTrue(transientLeaseRepo.acquireLeaseToken(
+                JobTinhDiemGoiYNenService.TEN_JOB, "other", Duration.ofMinutes(2), now.plusSeconds(1)).isPresent(),
+                "Lease phải được nhả sau khi thành công");
+
+        // Ca 2: Lỗi kéo dài đến hết lượt thử -> kích hoạt fallback và vẫn nhả lease theo token
+        var persistentLeaseRepo = new InMemoryJobLeaseRepository() {
+            @Override
+            public Optional<Instant> findLastProcessedAt(String jobName) {
+                throw new RuntimeException("Persistent checkpoint error");
+            }
+        };
+        JobTinhDiemGoiYNenService persistentJob = new JobTinhDiemGoiYNenService(
+                persistentLeaseRepo, lichSuXemRepository, diemGoiYRepository, kiemTraTinAdapter,
+                thuatToanTinhDiem, fixedClock, "worker-cp-fail", Duration.ofMinutes(2), 3, 0L
+        );
+        var failRes = persistentJob.chayJobMoiPhut();
+        assertFalse(failRes.thanhCong());
+        assertTrue(failRes.daKichHoatFallback());
+        assertEquals(3, failRes.soLanRetry());
+        assertTrue(persistentLeaseRepo.acquireLeaseToken(
+                JobTinhDiemGoiYNenService.TEN_JOB, "other-after-fail", Duration.ofMinutes(2), now.plusSeconds(1)).isPresent(),
+                "Lease phải được nhả ngay cả khi đọc checkpoint lỗi hết lượt retry");
+    }
 }

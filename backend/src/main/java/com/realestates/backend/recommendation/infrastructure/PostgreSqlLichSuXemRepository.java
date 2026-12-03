@@ -4,7 +4,9 @@ import com.realestates.backend.recommendation.domain.LichSuXem;
 import com.realestates.backend.recommendation.domain.LichSuXemRepository;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -12,6 +14,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 @ConditionalOnProperty(name = "app.repository.type", havingValue = "postgres")
@@ -32,6 +35,7 @@ public class PostgreSqlLichSuXemRepository implements LichSuXemRepository {
     }
 
     @Override
+    @Transactional
     public void save(LichSuXem lichSu) {
         if (lichSu == null) {
             return;
@@ -45,6 +49,17 @@ public class PostgreSqlLichSuXemRepository implements LichSuXemRepository {
                 lichSu.id(),
                 lichSu.taiKhoanId(),
                 lichSu.tinId(),
+                Timestamp.from(lichSu.thoiDiemXem())
+        );
+        jdbcTemplate.update(
+                """
+                INSERT INTO se214.goi_y_tai_khoan_can_tinh (tai_khoan_id, phien_ban, cap_nhat_luc)
+                VALUES (?, 1, ?)
+                ON CONFLICT (tai_khoan_id) DO UPDATE
+                SET phien_ban = se214.goi_y_tai_khoan_can_tinh.phien_ban + 1,
+                    cap_nhat_luc = EXCLUDED.cap_nhat_luc
+                """,
+                lichSu.taiKhoanId(),
                 Timestamp.from(lichSu.thoiDiemXem())
         );
     }
@@ -103,5 +118,31 @@ public class PostgreSqlLichSuXemRepository implements LichSuXemRepository {
                 Timestamp.from(tuThoiDiem),
                 Timestamp.from(denThoiDiem)
         );
+    }
+
+    @Override
+    public Map<UUID, Long> findTaiKhoanCanTinhDiem() {
+        Map<UUID, Long> result = new LinkedHashMap<>();
+        jdbcTemplate.query("SELECT tai_khoan_id, phien_ban FROM se214.goi_y_tai_khoan_can_tinh", rs -> {
+            UUID taiKhoanId = rs.getObject("tai_khoan_id", UUID.class);
+            long phienBan = rs.getLong("phien_ban");
+            if (taiKhoanId != null) {
+                result.put(taiKhoanId, phienBan);
+            }
+        });
+        return result;
+    }
+
+    @Override
+    public void xacNhanDaTinhDiem(Map<UUID, Long> daXuLyTheoPhienBan) {
+        if (daXuLyTheoPhienBan == null || daXuLyTheoPhienBan.isEmpty()) {
+            return;
+        }
+        String sql = "DELETE FROM se214.goi_y_tai_khoan_can_tinh WHERE tai_khoan_id = ? AND phien_ban = ?";
+        for (Map.Entry<UUID, Long> entry : daXuLyTheoPhienBan.entrySet()) {
+            if (entry.getKey() != null && entry.getValue() != null) {
+                jdbcTemplate.update(sql, entry.getKey(), entry.getValue());
+            }
+        }
     }
 }

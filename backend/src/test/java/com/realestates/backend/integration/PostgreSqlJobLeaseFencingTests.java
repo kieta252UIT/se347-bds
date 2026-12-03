@@ -3,13 +3,25 @@ package com.realestates.backend.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.realestates.backend.database.TestDatabaseSettings;
+import com.realestates.backend.recommendation.application.JobTinhDiemGoiYNenService;
+import com.realestates.backend.recommendation.application.ThuatToanTinhDiemGoiY;
 import com.realestates.backend.recommendation.domain.DiemGoiY;
 import com.realestates.backend.recommendation.domain.DiemGoiYRepository;
 import com.realestates.backend.recommendation.domain.JobLeaseRepository;
+import com.realestates.backend.recommendation.domain.LichSuXem;
+import com.realestates.backend.recommendation.domain.LichSuXemRepository;
+import com.realestates.backend.recommendation.infrastructure.PostgreSqlDiemGoiYRepository;
+import com.realestates.backend.recommendation.infrastructure.PostgreSqlJobLeaseRepository;
+import com.realestates.backend.recommendation.infrastructure.PostgreSqlKiemTraTinChoGoiYAdapter;
+import com.realestates.backend.recommendation.infrastructure.PostgreSqlLichSuXemRepository;
 import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -31,6 +43,8 @@ class PostgreSqlJobLeaseFencingTests {
 
     @Autowired JobLeaseRepository leaseRepository;
     @Autowired DiemGoiYRepository diemGoiYRepository;
+    @Autowired LichSuXemRepository lichSuXemRepository;
+    @Autowired PostgreSqlKiemTraTinChoGoiYAdapter kiemTraTinAdapter;
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager transactionManager;
 
@@ -154,6 +168,112 @@ class PostgreSqlJobLeaseFencingTests {
             jdbc.update("DELETE FROM se214.diem_goi_y WHERE tai_khoan_id = ?", userId);
             jdbc.update("DELETE FROM se214.job_lease WHERE job_name = ?", job);
         }
+    }
+
+    @Test
+    void runtimeRoleCanRunRecommendationJobAndRecordScoreAndCheckpoint() throws Exception {
+        var ds = java.util.Objects.requireNonNull(jdbc.getDataSource());
+        Boolean roleExists = jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='se214_runtime')", Boolean.class);
+        if (!Boolean.TRUE.equals(roleExists)) {
+            jdbc.execute("CREATE ROLE se214_runtime NOLOGIN");
+        }
+        String grantSql = Files.readString(Path.of("scripts/database/cap-quyen-runtime.sql")).lines()
+                .filter(line -> !line.trim().startsWith("\\"))
+                .collect(java.util.stream.Collectors.joining("\n"));
+        jdbc.execute(grantSql);
+
+        UUID ownerId = insertAccount("rt-job-owner");
+        UUID viewerId = insertAccount("rt-job-viewer");
+        UUID tinId = insertListing(ownerId);
+        Instant tNow = Instant.parse("2026-11-28T11:00:00Z");
+        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), viewerId, tinId, tNow.minusSeconds(20)));
+        jdbc.update("DELETE FROM se214.job_lease WHERE job_name = ?", JobTinhDiemGoiYNenService.TEN_JOB);
+
+        try (var conn = ds.getConnection()) {
+            var rtJdbc = new JdbcTemplate(new org.springframework.jdbc.datasource.SingleConnectionDataSource(conn, true));
+            rtJdbc.execute("SET ROLE se214_runtime");
+            try {
+                var rtLease = new PostgreSqlJobLeaseRepository(rtJdbc);
+                var rtLichSu = new PostgreSqlLichSuXemRepository(rtJdbc);
+                var rtDiem = new PostgreSqlDiemGoiYRepository(rtJdbc);
+                var rtTin = new PostgreSqlKiemTraTinChoGoiYAdapter(rtJdbc);
+                var rtJob = new JobTinhDiemGoiYNenService(
+                        rtLease, rtLichSu, rtDiem, rtTin,
+                        new ThuatToanTinhDiemGoiY(), Clock.fixed(tNow, ZoneOffset.UTC), "rt-worker");
+                var res = rtJob.chayJobMoiPhut();
+                assertThat(res.thanhCong()).isTrue();
+                assertThat(res.soUserDaTinh()).isGreaterThanOrEqualTo(1);
+            } finally {
+                rtJdbc.execute("RESET ROLE");
+            }
+        }
+
+        assertThat(diemGoiYRepository.findByTaiKhoanIdAndTinId(viewerId, tinId)).isPresent();
+        assertThat(leaseRepository.findLastProcessedAt(JobTinhDiemGoiYNenService.TEN_JOB)).contains(tNow);
+    }
+
+    @Test
+    void lateCommittedViewAfterJobAdvancedCheckpointIsStillPickedUp() throws Exception {
+        UUID ownerId = insertAccount("late-owner");
+        UUID viewerId = insertAccount("late-viewer");
+        UUID tinId = insertListing(ownerId);
+        Instant tView = Instant.parse("2026-12-01T10:00:59Z");
+        Instant tJob1 = Instant.parse("2026-12-01T10:01:00Z");
+        Instant tJob2 = Instant.parse("2026-12-01T10:02:00Z");
+
+        jdbc.update("DELETE FROM se214.job_lease WHERE job_name = ?", JobTinhDiemGoiYNenService.TEN_JOB);
+        jdbc.update("DELETE FROM se214.goi_y_tai_khoan_can_tinh");
+        jdbc.update("DELETE FROM se214.diem_goi_y WHERE tai_khoan_id = ?", viewerId);
+
+        CountDownLatch inserted = new CountDownLatch(1);
+        CountDownLatch job1Done = new CountDownLatch(1);
+        AtomicReference<Throwable> txFailure = new AtomicReference<>();
+
+        Thread txThread = new Thread(() -> {
+            try {
+                var jdbcTx = new org.springframework.jdbc.datasource.DataSourceTransactionManager(
+                        java.util.Objects.requireNonNull(jdbc.getDataSource()));
+                new TransactionTemplate(jdbcTx).executeWithoutResult(status -> {
+                    lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), viewerId, tinId, tView));
+                    inserted.countDown();
+                    try {
+                        if (!job1Done.await(10, TimeUnit.SECONDS)) {
+                            throw new IllegalStateException("Timed out waiting for job1");
+                        }
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(ex);
+                    }
+                });
+            } catch (Throwable ex) {
+                txFailure.set(ex);
+                inserted.countDown();
+            }
+        });
+
+        txThread.start();
+        assertThat(inserted.await(10, TimeUnit.SECONDS)).isTrue();
+
+        var job1 = new JobTinhDiemGoiYNenService(
+                leaseRepository, lichSuXemRepository, diemGoiYRepository, kiemTraTinAdapter,
+                new ThuatToanTinhDiemGoiY(), Clock.fixed(tJob1, ZoneOffset.UTC), "worker-1");
+        var res1 = job1.chayJobMoiPhut();
+        assertThat(res1.thanhCong()).isTrue();
+        assertThat(res1.soUserDaTinh()).isZero();
+        assertThat(leaseRepository.findLastProcessedAt(JobTinhDiemGoiYNenService.TEN_JOB)).contains(tJob1);
+
+        job1Done.countDown();
+        txThread.join(10000);
+        assertThat(txFailure.get()).isNull();
+
+        var job2 = new JobTinhDiemGoiYNenService(
+                leaseRepository, lichSuXemRepository, diemGoiYRepository, kiemTraTinAdapter,
+                new ThuatToanTinhDiemGoiY(), Clock.fixed(tJob2, ZoneOffset.UTC), "worker-2");
+        var res2 = job2.chayJobMoiPhut();
+        assertThat(res2.thanhCong()).isTrue();
+        assertThat(res2.soUserDaTinh()).isEqualTo(1);
+        assertThat(diemGoiYRepository.findByTaiKhoanIdAndTinId(viewerId, tinId)).isPresent();
     }
 
     private UUID insertAccount(String prefix) {

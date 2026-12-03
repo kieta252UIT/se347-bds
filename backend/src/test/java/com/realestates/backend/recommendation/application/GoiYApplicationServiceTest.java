@@ -332,4 +332,41 @@ class GoiYApplicationServiceTest {
         assertTrue(res.dungViTriMacDinh());
         assertEquals(1, res.tongSoTuNhien());
     }
+
+    @Test
+    @DisplayName("Review Điểm 4: Kho lease ném lỗi khi kiểm trạng thái fallback -> API vẫn trả kết quả fallback gần trước, mới sau")
+    void testKhoLeaseNemLoiKhiKiemFallback_VanTraFallbackGanTruocMoiSau() {
+        when(permissionService.phanGiaiPrincipalTuyChonChoYeuCauCongKhai("valid-cookie")).thenReturn(Optional.of(principal));
+
+        UUID tinGan = UUID.randomUUID();
+        UUID tinXa = UUID.randomUUID();
+        kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(
+                tinGan, UUID.randomUUID(), "Tin gần", "Mô tả", "ban", "can_ho",
+                new BigDecimal("2000000000"), "vnd_tong", new BigDecimal("2000000000"),
+                BigDecimal.ZERO, new BigDecimal("50"), "Địa chỉ", "Quan 1",
+                ViTriToaDo.TOA_DO_MAC_DINH_TPHCM, now, null, "da_duyet", "hoat_dong", false
+        ));
+        kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(
+                tinXa, UUID.randomUUID(), "Tin xa", "Mô tả", "ban", "can_ho",
+                new BigDecimal("2000000000"), "vnd_tong", new BigDecimal("2000000000"),
+                BigDecimal.ZERO, new BigDecimal("50"), "Địa chỉ", "Can Gio",
+                new ViTriToaDo(new BigDecimal("10.4000"), new BigDecimal("106.9000")),
+                now, null, "da_duyet", "hoat_dong", false
+        ));
+        diemGoiYRepository.save(new DiemGoiY(userId, tinXa, new BigDecimal("99"), now));
+        diemGoiYRepository.save(new DiemGoiY(userId, tinGan, new BigDecimal("10"), now));
+
+        var brokenLeaseRepo = mock(com.realestates.backend.recommendation.domain.JobLeaseRepository.class);
+        when(brokenLeaseRepo.isFallbackActive(JobTinhDiemGoiYNenService.TEN_JOB))
+                .thenThrow(new RuntimeException("job_lease unavailable"));
+
+        GoiYApplicationService service = new GoiYApplicationService(
+                permissionService, kiemTraTinAdapter, diemGoiYRepository,
+                null, brokenLeaseRepo, thuatToanTinhDiem, fixedClock, random
+        );
+
+        GoiYResponse res = service.layGoiY("valid-cookie", null);
+        assertEquals(2, res.tongSoTuNhien());
+        assertEquals(tinGan, res.goiYTuNhien().getFirst().tinId());
+    }
 }
