@@ -82,6 +82,8 @@ class FlywayMigrationTests {
                 .isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='8' AND success"))
                 .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='9' AND success"))
+                .isEqualTo(1);
         assertThat(db.flyway().validateWithResult().validationSuccessful).isTrue();
     }
 
@@ -89,7 +91,42 @@ class FlywayMigrationTests {
     void upgradeFromOldV2WithLegacyScoresEnqueuesRecomputeAndValidates() throws Exception {
         db.resetSchema();
         copyMigration("V1__khoi_tao_schema_sprint_1.sql");
-        copyMigration("V2__thiet_ke_goi_y_va_job_lease.sql");
+        // Dùng bản SQL lịch sử cố định của V2 trước khi tách V5..V9
+        Files.writeString(temporaryMigrations.resolve("V2__thiet_ke_goi_y_va_job_lease.sql"), """
+                CREATE TABLE IF NOT EXISTS se214.diem_goi_y (
+                    tai_khoan_id uuid NOT NULL REFERENCES se214.tai_khoan(id) ON DELETE CASCADE,
+                    tin_id uuid NOT NULL REFERENCES se214.tin_bat_dong_san(id) ON DELETE CASCADE,
+                    diem numeric NOT NULL CHECK (
+                        diem >= 0 AND diem <= 100
+                        AND diem::text NOT IN ('NaN', 'Infinity', '-Infinity')
+                    ),
+                    cap_nhat_luc timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (tai_khoan_id, tin_id)
+                );
+
+                CREATE INDEX IF NOT EXISTS ix_diem_goi_y_diem
+                    ON se214.diem_goi_y(tai_khoan_id, diem DESC);
+
+                CREATE TABLE IF NOT EXISTS se214.lich_su_xem (
+                    id uuid PRIMARY KEY,
+                    tai_khoan_id uuid NOT NULL REFERENCES se214.tai_khoan(id) ON DELETE CASCADE,
+                    tin_id uuid NOT NULL REFERENCES se214.tin_bat_dong_san(id) ON DELETE CASCADE,
+                    thoi_diem_xem timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+
+                CREATE INDEX IF NOT EXISTS ix_lich_su_xem_tai_khoan
+                    ON se214.lich_su_xem(tai_khoan_id, thoi_diem_xem DESC);
+
+                CREATE INDEX IF NOT EXISTS ix_lich_su_xem_thoi_diem
+                    ON se214.lich_su_xem(thoi_diem_xem);
+
+                CREATE TABLE IF NOT EXISTS se214.job_lease (
+                    job_name text PRIMARY KEY,
+                    instance_id text NOT NULL,
+                    lease_until timestamptz NOT NULL,
+                    last_heartbeat timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                """);
         copyMigration("V3__bao_cao_vi_pham_yeu_cau_khoa_va_quan_tri.sql");
         copyMigration("V4__vi_dien_tu_so_giao_dich_va_lan_mua_goi.sql");
         String location = temporaryLocation();
@@ -98,16 +135,19 @@ class FlywayMigrationTests {
         UUID owner = createAccount();
         Listing listing = createListing(owner);
         execute("INSERT INTO se214.diem_goi_y(tai_khoan_id, tin_id, diem) VALUES ('" + owner + "','" + listing.id() + "', 65)");
+        execute("INSERT INTO se214.lich_su_xem(id, tai_khoan_id, tin_id) VALUES ('" + UUID.randomUUID() + "','" + owner + "','" + listing.id() + "')");
         execute("INSERT INTO se214.job_lease(job_name, instance_id, lease_until) VALUES ('JOB_TINH_DIEM_GOI_Y', 'worker-cu', CURRENT_TIMESTAMP)");
 
         copyMigration("V5__them_fencing_token_cho_job_lease.sql");
         copyMigration("V6__them_last_processed_at_cho_job_lease.sql");
         copyMigration("V7__them_trang_thai_can_tinh_goi_y.sql");
         copyMigration("V8__them_phien_ban_cong_thuc_diem_goi_y.sql");
-        assertThat(db.flyway(location).migrate().migrationsExecuted).isEqualTo(4);
+        copyMigration("V9__them_ngay_xem_lich_su_xem.sql");
+        assertThat(db.flyway(location).migrate().migrationsExecuted).isEqualTo(5);
         assertThat(db.flyway(location).validateWithResult().validationSuccessful).isTrue();
         assertThat(count("SELECT count(*) FROM se214.diem_goi_y WHERE tai_khoan_id='" + owner + "' AND phien_ban_cong_thuc=1")).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.goi_y_tai_khoan_can_tinh WHERE tai_khoan_id='" + owner + "'")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.lich_su_xem WHERE tai_khoan_id='" + owner + "' AND ngay_xem IS NOT NULL")).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.job_lease WHERE job_name='JOB_TINH_DIEM_GOI_Y' AND instance_id='worker-cu'")).isEqualTo(1);
     }
 

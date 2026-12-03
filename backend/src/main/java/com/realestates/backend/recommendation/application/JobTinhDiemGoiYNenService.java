@@ -12,6 +12,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -133,10 +134,9 @@ public class JobTinhDiemGoiYNenService {
             Map<UUID, Long> taiKhoanCanTinhTuDiem = diemGoiYRepository.findTaiKhoanCanTinhLai();
             Map<UUID, Long> taiKhoanCanTinhTuXem = lichSuXemRepository.findTaiKhoanCanTinhDiem();
             Set<UUID> tapUserCanTinh = new LinkedHashSet<>();
-            if (mocXuLyCuOpt.isPresent() && (!taiKhoanCanTinhTuDiem.isEmpty() || !taiKhoanCanTinhTuXem.isEmpty())) {
-                tapUserCanTinh.addAll(taiKhoanCanTinhTuDiem.keySet());
-                tapUserCanTinh.addAll(taiKhoanCanTinhTuXem.keySet());
-            } else {
+            tapUserCanTinh.addAll(taiKhoanCanTinhTuDiem.keySet());
+            tapUserCanTinh.addAll(taiKhoanCanTinhTuXem.keySet());
+            if (mocXuLyCuOpt.isEmpty() || tapUserCanTinh.isEmpty()) {
                 tapUserCanTinh.addAll(lichSuXemRepository.findTaiKhoanCoTuongTacTrongKhoang(tuThoiDiem, mocQuetHienTai));
                 tapUserCanTinh.addAll(diemGoiYRepository.findTaiKhoanCanTinhLaiTrongKhoang(tuThoiDiem, mocQuetHienTai));
             }
@@ -177,15 +177,35 @@ public class JobTinhDiemGoiYNenService {
                 }
             }
 
-            // 5. Khóa dòng lease, xác thực fencing token, ghi điểm, xác nhận đã xử lý và tiến mốc checkpoint trong cùng giao dịch
+            Map<UUID, Long> daTinhTuDiem = new LinkedHashMap<>();
+            Map<UUID, Long> daTinhTuXem = new LinkedHashMap<>();
+            for (UUID userId : danhSachUserId) {
+                Long verDiem = taiKhoanCanTinhTuDiem.get(userId);
+                if (verDiem != null) {
+                    daTinhTuDiem.put(userId, verDiem);
+                }
+                Long verXem = taiKhoanCanTinhTuXem.get(userId);
+                if (verXem != null) {
+                    daTinhTuXem.put(userId, verXem);
+                }
+            }
+
+            // 5. Khóa dòng lease, xác thực fencing token, xóa điểm lỗi thời, ghi điểm mới, xác nhận đã xử lý và tiến mốc checkpoint trong cùng giao dịch
             boolean ghiThanhCong = jobLeaseRepository.executeWithValidLease(
                     TEN_JOB,
                     activeToken,
                     clock.instant(),
                     () -> {
+                        for (UUID userId : danhSachUserId) {
+                            diemGoiYRepository.deleteByTaiKhoanId(userId);
+                        }
                         diemGoiYRepository.saveAll(tatCaDiemMoi);
-                        diemGoiYRepository.xacNhanDaTinhLai(taiKhoanCanTinhTuDiem);
-                        lichSuXemRepository.xacNhanDaTinhDiem(taiKhoanCanTinhTuXem);
+                        if (!daTinhTuDiem.isEmpty()) {
+                            diemGoiYRepository.xacNhanDaTinhLai(daTinhTuDiem);
+                        }
+                        if (!daTinhTuXem.isEmpty()) {
+                            lichSuXemRepository.xacNhanDaTinhDiem(daTinhTuXem);
+                        }
                         if (!jobLeaseRepository.updateLastProcessedAtWithToken(TEN_JOB, activeToken, mocQuetHienTai)) {
                             throw new IllegalStateException("Không thể cập nhật checkpoint với lease token hiện tại");
                         }

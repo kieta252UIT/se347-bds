@@ -21,6 +21,7 @@ import com.realestates.backend.config.AuthSessionCookieConfig;
 import com.realestates.backend.config.WebConfig;
 import com.realestates.backend.database.TestDatabaseSettings;
 import com.realestates.backend.exception.GlobalApiExceptionHandler;
+import com.realestates.backend.favorite.application.YeuThichService;
 import com.realestates.backend.listing.exception.ListingExceptionHandler;
 import com.realestates.backend.recommendation.application.GoiYApplicationService;
 import com.realestates.backend.recommendation.application.ThuatToanTinhDiemGoiY;
@@ -93,6 +94,7 @@ class PostgreSqlGoiYIntegrationTests {
     @Autowired private AuthBrowserSessionLifecyclePort sessionLifecyclePort;
     @Autowired private AuthSessionCookieConfig cookieConfig;
     @Autowired private PlatformTransactionManager transactionManager;
+    @Autowired private YeuThichService yeuThichService;
 
     private AnnotationConfigWebApplicationContext mvcContext;
     private MockMvc mockMvc;
@@ -307,17 +309,25 @@ class PostgreSqlGoiYIntegrationTests {
             var rtController = new LuotXemTinController(rtService, cookieConfig);
             MockMvc runtimeMvc = MockMvcBuilders.standaloneSetup(rtController)
                     .setControllerAdvice(new AuthExceptionHandler(), new ListingExceptionHandler())
+                    .addFilters(new CsrfAndOriginProtectionFilter(rtPerm, cookieConfig))
                     .build();
+            String runtimeCsrf = rtPerm.taoCsrfTokenChoPhienHienTai(runtimeUser.rawCookie());
 
             runtimeJdbc.execute("SET ROLE se214_runtime");
             try {
                 runtimeMvc.perform(post("/api/listings/{listingId}/views", runtimeListing)
-                                .cookie(new Cookie(cookieConfig.getSessionCookieName(), runtimeUser.rawCookie())))
+                                .header(HttpHeaders.ORIGIN, ORIGIN)
+                                .header(AuthSessionCookieConfig.CSRF_HEADER_NAME, runtimeCsrf)
+                                .cookie(new Cookie(cookieConfig.getSessionCookieName(), runtimeUser.rawCookie()),
+                                        new Cookie(cookieConfig.getCsrfCookieName(), runtimeCsrf)))
                         .andExpect(status().isOk());
 
                 controllableNow.set(Instant.parse("2026-11-24T17:00:01Z"));
                 runtimeMvc.perform(post("/api/listings/{listingId}/views", runtimeListing)
-                                .cookie(new Cookie(cookieConfig.getSessionCookieName(), runtimeUser.rawCookie())))
+                                .header(HttpHeaders.ORIGIN, ORIGIN)
+                                .header(AuthSessionCookieConfig.CSRF_HEADER_NAME, runtimeCsrf)
+                                .cookie(new Cookie(cookieConfig.getSessionCookieName(), runtimeUser.rawCookie()),
+                                        new Cookie(cookieConfig.getCsrfCookieName(), runtimeCsrf)))
                         .andExpect(status().isOk());
             } finally {
                 runtimeJdbc.execute("RESET ROLE");
@@ -326,19 +336,28 @@ class PostgreSqlGoiYIntegrationTests {
 
         List<LichSuXem> midnightRows = lichSuXemRepository.findByTaiKhoanId(runtimeUser.taiKhoan().getId());
         assertThat(midnightRows).hasSize(2);
-        assertThat(midnightRows.stream().map(LichSuXem::ngayXem).distinct().count()).isEqualTo(2);
+        assertThat(midnightRows.stream().map(LichSuXem::ngayXem).toList())
+                .containsExactlyInAnyOrder(
+                        java.time.LocalDate.of(2026, 11, 24),
+                        java.time.LocalDate.of(2026, 11, 25));
     }
 
     @Test
-    @DisplayName("Review Điểm 2: Lượt xem và yêu thích commit sau khi job đã tiến mốc vẫn được tính ở lượt chạy kế tiếp")
+    @DisplayName("Review Điểm 2: Lượt xem và luồng YeuThichService.luu() commit sau khi job đã tiến mốc vẫn được tính ở lượt chạy kế tiếp")
     void lateCommittedViewAndFavoriteAfterJobAdvancedCheckpointAreStillPickedUp() throws Exception {
-        UUID userId = account("late-commit-user");
+        UUID viewUserId = account("late-commit-view-user");
+        SessionFixture favUser = session(VaiTroTaiKhoan.NGUOI_DUNG);
+        UUID favUserId = favUser.taiKhoan().getId();
+        UUID ownerId = account("late-commit-owner");
         UUID reviewer = account("late-commit-rev");
         UUID tinId = UUID.randomUUID();
+        UUID tinKhacId = UUID.randomUUID();
         Instant t1 = Instant.parse("2026-12-01T10:00:00Z");
         Instant t2 = t1.plusSeconds(60);
         Instant t3 = t2.plusSeconds(60);
-        insertListing(tinId, UUID.randomUUID(), userId, reviewer, "GOIY-LATE-" + UUID.randomUUID(),
+        insertListing(tinId, UUID.randomUUID(), ownerId, reviewer, "GOIY-LATE-" + UUID.randomUUID(),
+                new BigDecimal("1500000000"), t1);
+        insertListing(tinKhacId, UUID.randomUUID(), ownerId, reviewer, "GOIY-LATE-OTHER-" + UUID.randomUUID(),
                 new BigDecimal("1500000000"), t1);
 
         CountDownLatch inserted = new CountDownLatch(1);
@@ -348,8 +367,9 @@ class PostgreSqlGoiYIntegrationTests {
         Thread txThread = new Thread(() -> {
             try {
                 new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-                    lichSuXemRepository.save(LichSuXem.taoMoi(userId, tinId, t1));
-                    diemGoiYRepository.danhDauCanTinhLai(userId, t1);
+                    lichSuXemRepository.save(LichSuXem.taoMoi(viewUserId, tinId, t1));
+                    // Tài khoản favUser chưa từng có lượt xem: chỉ đi qua YeuThichService.luu()
+                    yeuThichService.luu(favUser.rawCookie(), tinId.toString());
                     inserted.countDown();
                     try {
                         if (!jobAdvanced.await(10, TimeUnit.SECONDS)) {
@@ -369,7 +389,7 @@ class PostgreSqlGoiYIntegrationTests {
         String jobName = com.realestates.backend.recommendation.application.JobTinhDiemGoiYNenService.TEN_JOB;
         jdbc.update("DELETE FROM se214.job_lease WHERE job_name = ?", jobName);
         jdbc.update("DELETE FROM se214.goi_y_tai_khoan_can_tinh");
-        jdbc.update("DELETE FROM se214.diem_goi_y WHERE tai_khoan_id = ?", userId);
+        jdbc.update("DELETE FROM se214.diem_goi_y WHERE tai_khoan_id IN (?, ?)", viewUserId, favUserId);
 
         txThread.start();
         assertThat(inserted.await(10, TimeUnit.SECONDS)).isTrue();
@@ -393,8 +413,14 @@ class PostgreSqlGoiYIntegrationTests {
                 new ThuatToanTinhDiemGoiY(), Clock.fixed(t3, ZoneOffset.UTC), "worker-t3");
         var resT3 = jobAtT3.chayJobTinhDiemNen(java.time.Duration.ofMinutes(5));
         assertThat(resT3.thanhCong()).isTrue();
-        assertThat(resT3.soUserDaTinh()).isEqualTo(1);
-        assertThat(diemGoiYRepository.findByTaiKhoanIdAndTinId(userId, tinId)).isPresent();
+        assertThat(resT3.soUserDaTinh()).isEqualTo(2);
+        assertThat(diemGoiYRepository.findByTaiKhoanIdAndTinId(viewUserId, tinId)).isPresent();
+
+        var diemFavTin = diemGoiYRepository.findByTaiKhoanIdAndTinId(favUserId, tinId);
+        var diemOtherTin = diemGoiYRepository.findByTaiKhoanIdAndTinId(favUserId, tinKhacId);
+        assertThat(diemFavTin).isPresent();
+        assertThat(diemOtherTin).isPresent();
+        assertThat(diemFavTin.get().diem()).isGreaterThan(diemOtherTin.get().diem());
     }
 
     private UUID account(String prefix) {

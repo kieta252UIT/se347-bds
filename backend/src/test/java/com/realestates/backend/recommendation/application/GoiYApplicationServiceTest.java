@@ -352,4 +352,33 @@ class GoiYApplicationServiceTest {
 
         assertEquals(near, res.goiYTuNhien().getFirst().tinId());
     }
+
+    @Test
+    @DisplayName("Review 4: Một điểm công thức cũ của tin đã ẩn không kéo cả tài khoản về fallback")
+    void testDiemCuCuaTinDaAnKhongKeoCaTaiKhoanVeFallback() {
+        UUID hidden = UUID.randomUUID();
+        UUID near = UUID.randomUUID();
+        UUID far = UUID.randomUUID();
+        kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(hidden, UUID.randomUUID(), "Tin đã ẩn", "Mô tả", "ban", "can_ho",
+                new BigDecimal("1000000000"), "vnd_tong", new BigDecimal("1000000000"), BigDecimal.ZERO,
+                new BigDecimal("50"), "Địa chỉ", "Quan 1", ViTriToaDo.TOA_DO_MAC_DINH_TPHCM,
+                now, null, "da_an", "hoat_dong", false));
+        kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(near, UUID.randomUUID(), "Gần", "Mô tả", "ban", "can_ho",
+                new BigDecimal("1000000000"), "vnd_tong", new BigDecimal("1000000000"), BigDecimal.ZERO,
+                new BigDecimal("50"), "Địa chỉ", "Quan 1", new ViTriToaDo(new BigDecimal("10.77"), new BigDecimal("106.70")),
+                now, null, "da_duyet", "hoat_dong", false));
+        kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(far, UUID.randomUUID(), "Xa", "Mô tả", "ban", "can_ho",
+                new BigDecimal("1000000000"), "vnd_tong", new BigDecimal("1000000000"), BigDecimal.ZERO,
+                new BigDecimal("50"), "Địa chỉ", "Can Gio", new ViTriToaDo(new BigDecimal("10.40"), new BigDecimal("106.90")),
+                now, null, "da_duyet", "hoat_dong", false));
+
+        // Tin đã ẩn vẫn còn điểm v1 cũ, nhưng các tin công khai đã có điểm v2 mới (far > near)
+        diemGoiYRepository.save(new DiemGoiY(userId, hidden, new BigDecimal("88"), now.minusSeconds(300), DiemGoiY.PHIEN_BAN_CONG_THUC_CU));
+        diemGoiYRepository.save(new DiemGoiY(userId, near, new BigDecimal("20"), now, DiemGoiY.PHIEN_BAN_CONG_THUC_DOC_LAP_GPS));
+        diemGoiYRepository.save(new DiemGoiY(userId, far, new BigDecimal("95"), now, DiemGoiY.PHIEN_BAN_CONG_THUC_DOC_LAP_GPS));
+
+        GoiYResponse res = goiYApplicationService.layGoiY("valid-cookie", new GoiYQueryRequest(null, null, null, null, null, null, null, 10));
+
+        assertEquals(far, res.goiYTuNhien().getFirst().tinId());
+    }
 }

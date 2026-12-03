@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -221,7 +222,12 @@ public class GoiYApplicationService {
                         return xepHangTuNhienGanTruoc(danhSachTin, toaDoApDung, now, limit);
                     }
                 }
-                List<DiemGoiY> danhSachDiemLuu = diemGoiYRepository.findByTaiKhoanId(taiKhoanId);
+                Set<UUID> tapTinHopLe = danhSachTin.stream()
+                        .map(ThongTinTinGoiY::tinId)
+                        .collect(Collectors.toSet());
+                List<DiemGoiY> danhSachDiemLuu = diemGoiYRepository.findByTaiKhoanId(taiKhoanId).stream()
+                        .filter(d -> tapTinHopLe.contains(d.tinId()))
+                        .toList();
                 boolean coDiemCongThucCu = danhSachDiemLuu.stream().anyMatch(d -> !d.laCongThucDocLapGps());
                 if (coDiemCongThucCu) {
                     return xepHangTuNhienGanTruoc(danhSachTin, toaDoApDung, now, limit);

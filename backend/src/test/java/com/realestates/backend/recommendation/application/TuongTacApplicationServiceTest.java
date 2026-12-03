@@ -309,12 +309,53 @@ class TuongTacApplicationServiceTest {
         // findChuTinId phải phân giải đúng chủ tin để transaction khóa cả chủ tin
         assertEquals(java.util.Optional.of(ownerId), realLichSuRepo.findChuTinId(taoTin.tinId()));
 
-        TuongTacApplicationService realService = new TuongTacApplicationService(
-                realPermissionService, realLichSuRepo, realAdapter, Clock.fixed(now, ZoneOffset.UTC));
+        CountDownLatch enteredLockedWrite = new CountDownLatch(1);
+        CountDownLatch releaseLockedWrite = new CountDownLatch(1);
+        InMemoryLichSuXemRepository pausedLichSuRepo = new InMemoryLichSuXemRepository(realAdapter) {
+            @Override
+            public boolean saveIfTinCongKhai(LichSuXem lichSu, java.util.Map<UUID, com.realestates.backend.auth.domain.TaiKhoan> lockedAccounts) {
+                enteredLockedWrite.countDown();
+                try {
+                    assertTrue(releaseLockedWrite.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+                return super.saveIfTinCongKhai(lichSu, lockedAccounts);
+            }
+        };
 
-        // Khóa chủ tin đồng thời với request ghi lượt xem: kiểm tra sau khi khóa chủ tin thì ghi lượt xem ném 404 và không ghi lịch sử
-        realPermissionService.khoaTaiKhoanNguyenTu(ownerId, now.plusSeconds(1));
-        assertThrows(ListingNotFoundException.class, () -> realService.ghiNhanLuotXem(viewerCookie, taoTin.tinId()));
-        assertTrue(realLichSuRepo.findByTaiKhoanId(viewerId).isEmpty());
+        TuongTacApplicationService realService = new TuongTacApplicationService(
+                realPermissionService, pausedLichSuRepo, realAdapter, Clock.fixed(now, ZoneOffset.UTC));
+
+        // Luồng 1: ghi lượt xem và tạm dừng giữa lúc đang giữ khóa tài khoản (trước khi hoàn tất lưu lịch sử)
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            var viewFuture = executor.submit(() -> realService.ghiNhanLuotXem(viewerCookie, taoTin.tinId()));
+            assertTrue(enteredLockedWrite.await(5, TimeUnit.SECONDS), "Luồng ghi lượt xem phải vào được vùng khóa");
+
+            // Luồng 2: khóa chủ tin đồng thời -> phải bị chặn chờ luồng 1 nhả khóa
+            CountDownLatch lockCompleted = new CountDownLatch(1);
+            var lockFuture = executor.submit(() -> {
+                realPermissionService.khoaTaiKhoanNguyenTu(ownerId, now.plusSeconds(1));
+                lockCompleted.countDown();
+            });
+            assertFalse(lockCompleted.await(150, TimeUnit.MILLISECONDS),
+                    "Thao tác khóa chủ tin phải chờ request ghi lượt xem hoàn tất");
+
+            // Cho phép luồng 1 hoàn tất ghi lượt xem, sau đó luồng 2 mới khóa được chủ tin
+            releaseLockedWrite.countDown();
+            assertTrue(viewFuture.get(5, TimeUnit.SECONDS));
+            lockFuture.get(5, TimeUnit.SECONDS);
+            assertTrue(lockCompleted.await(5, TimeUnit.SECONDS));
+            assertEquals(1, pausedLichSuRepo.findByTaiKhoanId(viewerId).size());
+
+            // Sau khi chủ tin đã bị khóa, request ghi lượt xem mới phải bị từ chối 404
+            assertThrows(ListingNotFoundException.class, () -> realService.ghiNhanLuotXem(viewerCookie, taoTin.tinId()));
+            assertEquals(1, pausedLichSuRepo.findByTaiKhoanId(viewerId).size());
+        } finally {
+            releaseLockedWrite.countDown();
+            executor.shutdownNow();
+        }
     }
 }
