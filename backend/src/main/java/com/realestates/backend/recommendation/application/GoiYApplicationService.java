@@ -171,6 +171,7 @@ public class GoiYApplicationService {
                     }
                 }
                 mapDiemNenTam = diemGoiYRepository.findByTaiKhoanId(taiKhoanId).stream()
+                        .filter(d -> d.phienBanCongThuc() >= DiemGoiY.PHIEN_BAN_CONG_THUC_HIEN_TAI)
                         .collect(Collectors.toMap(DiemGoiY::tinId, DiemGoiY::diem, (d1, d2) -> d1));
             } catch (RuntimeException khoDiemTamLoi) {
                 mapDiemNenTam = Map.of();

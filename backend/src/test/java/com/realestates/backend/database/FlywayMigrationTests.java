@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -82,6 +83,8 @@ class FlywayMigrationTests {
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='6' AND success"))
                 .isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='7' AND success"))
+                .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='8' AND success"))
                 .isEqualTo(1);
         assertThat(count("""
                 SELECT count(*) FROM (VALUES
@@ -190,10 +193,76 @@ class FlywayMigrationTests {
 
         copyMigration("V6__them_last_processed_at_cho_job_lease.sql");
         copyMigration("V7__them_trang_thai_can_tinh_goi_y.sql");
-        assertThat(db.flyway(location).migrate().migrationsExecuted).isEqualTo(2);
+        copyMigration("V8__them_phien_ban_cong_thuc_diem_goi_y.sql");
+        assertThat(db.flyway(location).migrate().migrationsExecuted).isEqualTo(3);
         assertThat(db.flyway(location).validateWithResult().validationSuccessful).isTrue();
         assertThat(count("SELECT count(*) FROM se214.job_lease "
                 + "WHERE job_name='tinh_diem_goi_y' AND instance_id='worker-cu' AND lease_token='token-cu'")).isEqualTo(1);
+    }
+
+    @Test
+    void v3OutOfOrderUpgradeAfterV4PreservesExistingWalletAndBoostPurchaseData() throws Exception {
+        db.resetSchema();
+        copyMigration("V1__khoi_tao_schema_sprint_1.sql");
+        copyMigration("V4__vi_dien_tu_so_giao_dich_va_lan_mua_goi.sql");
+        String location = "filesystem:" + temporaryMigrations.toAbsolutePath().toString().replace('\\', '/');
+
+        // Bước 1: Áp V1 -> V4 như trạng thái nhánh main trước khi áp V3
+        Flyway.configure()
+                .configuration(db.flyway(location).getConfiguration())
+                .load()
+                .migrate();
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='1' AND success"))
+                .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='4' AND success"))
+                .isEqualTo(1);
+
+        // Bước 2: Chèn dữ liệu ví, mua gói và cộng dồn gói có sẵn trên V4
+        UUID owner = createAccount();
+        Listing listing = createListing(owner);
+        UUID walletId = UUID.randomUUID();
+        execute("INSERT INTO se214.vi_dien_tu(id,tai_khoan_id,so_du_vnd) VALUES ('" + walletId + "','" + owner + "',500000)");
+        UUID goiId = UUID.randomUUID();
+        execute("""
+                INSERT INTO se214.goi_day_tin (id, tin_id, trang_thai, thoi_luong_con_lai, het_han_luc)
+                VALUES ('%s', '%s', 'dang_hoat_dong', interval '37 days', CURRENT_TIMESTAMP + interval '37 days')
+                """.formatted(goiId, listing.id()));
+        execute("""
+                INSERT INTO se214.su_kien_goi (id, goi_id, nguoi_thuc_hien_id, loai, thoi_luong_truoc, thoi_luong_sau)
+                VALUES ('%s', '%s', '%s', 'mua_moi', interval '0 seconds', interval '7 days'),
+                       ('%s', '%s', '%s', 'cong_don', interval '7 days', interval '37 days')
+                """.formatted(UUID.randomUUID(), goiId, owner, UUID.randomUUID(), goiId, owner));
+        execute("""
+                INSERT INTO se214.nhat_ky_kiem_toan (id, nguoi_thuc_hien_id, tin_id, phien_ban_tin_id, hanh_dong, du_lieu_truoc_sau)
+                VALUES ('%s', '%s', '%s', '%s', 'mua_goi', '{}'::jsonb),
+                       ('%s', '%s', '%s', '%s', 'cong_don_goi', '{}'::jsonb)
+                """.formatted(UUID.randomUUID(), owner, listing.id(), listing.version(),
+                        UUID.randomUUID(), owner, listing.id(), listing.version()));
+
+        // Bước 3: Bổ sung V3 và chạy Flyway với outOfOrder=true
+        copyMigration("V3__bao_cao_vi_pham_yeu_cau_khoa_va_quan_tri.sql");
+        var outOfOrderResult = Flyway.configure()
+                .configuration(db.flyway(location).getConfiguration())
+                .outOfOrder(true)
+                .load()
+                .migrate();
+        assertThat(outOfOrderResult.migrationsExecuted).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='3' AND success"))
+                .isEqualTo(1);
+
+        // Bước 4: Xác nhận dữ liệu cũ còn nguyên và các ràng buộc V3, V4 vẫn có hiệu lực
+        assertThat(count("SELECT so_du_vnd FROM se214.vi_dien_tu WHERE id='" + walletId + "'")).isEqualTo(500000);
+        assertThat(count("SELECT count(*) FROM se214.su_kien_goi WHERE loai IN ('mua_moi', 'cong_don')"))
+                .isEqualTo(2);
+        assertThat(count("SELECT count(*) FROM se214.nhat_ky_kiem_toan WHERE hanh_dong IN ('mua_goi', 'cong_don_goi')"))
+                .isEqualTo(2);
+        execute("""
+                INSERT INTO se214.su_kien_goi (id, goi_id, nguoi_thuc_hien_id, loai, thoi_luong_truoc, thoi_luong_sau)
+                VALUES ('%s', '%s', '%s', 'cong_don', interval '37 days', interval '44 days')
+                """.formatted(UUID.randomUUID(), goiId, owner));
+        reject("23514", "UPDATE se214.vi_dien_tu SET so_du_vnd=-1 WHERE id='" + walletId + "'");
+        reject("23514", "INSERT INTO se214.yeu_cau_ghi(id,tai_khoan_id,loai_thao_tac,ma_y_dinh,du_lieu_bam,trang_thai_xu_ly) "
+                + "VALUES ('" + UUID.randomUUID() + "','" + owner + "','gui_bao_cao','key-bc-bad','hash-bad','hoan_tat')");
     }
 
     @Test
@@ -346,6 +415,7 @@ class FlywayMigrationTests {
         copyMigrationIfExists("V5__them_fencing_token_cho_job_lease.sql");
         copyMigrationIfExists("V6__them_last_processed_at_cho_job_lease.sql");
         copyMigrationIfExists("V7__them_trang_thai_can_tinh_goi_y.sql");
+        copyMigrationIfExists("V8__them_phien_ban_cong_thuc_diem_goi_y.sql");
         return "filesystem:" + temporaryMigrations.toAbsolutePath().toString().replace('\\', '/');
     }
 
