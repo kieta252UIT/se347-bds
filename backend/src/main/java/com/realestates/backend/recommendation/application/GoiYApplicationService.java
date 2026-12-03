@@ -4,6 +4,7 @@ import com.realestates.backend.auth.application.CurrentPermissionAndCsrfService;
 import com.realestates.backend.auth.domain.PrincipalPhienHienTai;
 import com.realestates.backend.recommendation.domain.DiemGoiY;
 import com.realestates.backend.recommendation.domain.DiemGoiYRepository;
+import com.realestates.backend.recommendation.domain.JobLeaseRepository;
 import com.realestates.backend.recommendation.domain.TieuChiGoiY;
 import com.realestates.backend.recommendation.domain.ViTriToaDo;
 import com.realestates.backend.recommendation.dto.GoiYQueryRequest;
@@ -13,6 +14,7 @@ import com.realestates.backend.recommendation.infrastructure.KiemTraTinChoGoiYPo
 import com.realestates.backend.recommendation.infrastructure.KiemTraTinChoGoiYPort.ThongTinTinGoiY;
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -38,6 +40,7 @@ public class GoiYApplicationService {
     private final CurrentPermissionAndCsrfService permissionAndCsrfService;
     private final KiemTraTinChoGoiYPort kiemTraTinPort;
     private final DiemGoiYRepository diemGoiYRepository;
+    private final JobLeaseRepository jobLeaseRepository;
     private final ThuatToanTinhDiemGoiY thuatToanTinhDiem;
     private final Clock clock;
     private final Random random;
@@ -46,9 +49,20 @@ public class GoiYApplicationService {
     public GoiYApplicationService(
             CurrentPermissionAndCsrfService permissionAndCsrfService,
             KiemTraTinChoGoiYPort kiemTraTinPort,
+            DiemGoiYRepository diemGoiYRepository,
+            @Autowired(required = false) JobLeaseRepository jobLeaseRepository
+    ) {
+        this(permissionAndCsrfService, kiemTraTinPort, diemGoiYRepository, jobLeaseRepository,
+                new ThuatToanTinhDiemGoiY(), Clock.systemUTC(), new Random());
+    }
+
+    public GoiYApplicationService(
+            CurrentPermissionAndCsrfService permissionAndCsrfService,
+            KiemTraTinChoGoiYPort kiemTraTinPort,
             DiemGoiYRepository diemGoiYRepository
     ) {
-        this(permissionAndCsrfService, kiemTraTinPort, diemGoiYRepository, new ThuatToanTinhDiemGoiY(), Clock.systemUTC(), new Random());
+        this(permissionAndCsrfService, kiemTraTinPort, diemGoiYRepository, null,
+                new ThuatToanTinhDiemGoiY(), Clock.systemUTC(), new Random());
     }
 
     public GoiYApplicationService(
@@ -59,9 +73,22 @@ public class GoiYApplicationService {
             Clock clock,
             Random random
     ) {
+        this(permissionAndCsrfService, kiemTraTinPort, diemGoiYRepository, null, thuatToanTinhDiem, clock, random);
+    }
+
+    public GoiYApplicationService(
+            CurrentPermissionAndCsrfService permissionAndCsrfService,
+            KiemTraTinChoGoiYPort kiemTraTinPort,
+            DiemGoiYRepository diemGoiYRepository,
+            JobLeaseRepository jobLeaseRepository,
+            ThuatToanTinhDiemGoiY thuatToanTinhDiem,
+            Clock clock,
+            Random random
+    ) {
         this.permissionAndCsrfService = Objects.requireNonNull(permissionAndCsrfService, "permissionAndCsrfService không được null");
         this.kiemTraTinPort = Objects.requireNonNull(kiemTraTinPort, "kiemTraTinPort không được null");
         this.diemGoiYRepository = Objects.requireNonNull(diemGoiYRepository, "diemGoiYRepository không được null");
+        this.jobLeaseRepository = jobLeaseRepository;
         this.thuatToanTinhDiem = Objects.requireNonNull(thuatToanTinhDiem, "thuatToanTinhDiem không được null");
         this.clock = Objects.requireNonNull(clock, "clock không được null");
         this.random = Objects.requireNonNull(random, "random không được null");
@@ -260,6 +287,18 @@ public class GoiYApplicationService {
             return Collections.emptyMap();
         }
         try {
+            if (jobLeaseRepository != null) {
+                String jobName = JobTinhDiemGoiYNenService.TEN_JOB;
+                Optional<Instant> checkpoint = jobLeaseRepository.findLastProcessedAt(jobName);
+                Optional<Instant> failure = jobLeaseRepository.findLastFailedAt(jobName);
+                boolean jobFailedAfterLastSuccess = failure.isPresent()
+                        && (checkpoint.isEmpty() || failure.get().isAfter(checkpoint.get()));
+                boolean staleCheckpoint = checkpoint.isPresent()
+                        && checkpoint.get().isBefore(clock.instant().minus(Duration.ofMinutes(10)));
+                if (jobFailedAfterLastSuccess || staleCheckpoint || jobLeaseRepository.isFallbackActive(jobName)) {
+                    return Collections.emptyMap();
+                }
+            }
             return diemGoiYRepository.findByTaiKhoanId(taiKhoanId).stream()
                     .collect(Collectors.toMap(DiemGoiY::tinId, DiemGoiY::diem, (d1, d2) -> d1));
         } catch (Exception e) {

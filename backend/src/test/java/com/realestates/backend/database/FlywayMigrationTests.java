@@ -8,6 +8,14 @@ import com.realestates.backend.auth.domain.PhienXacThuc;
 import com.realestates.backend.auth.infrastructure.DefaultAuthBrowserSessionLifecycleAdapter;
 import com.realestates.backend.auth.infrastructure.PostgreSqlPhienXacThucRepository;
 import com.realestates.backend.auth.infrastructure.PostgreSqlTaiKhoanRepository;
+import com.realestates.backend.recommendation.application.GoiYApplicationService;
+import com.realestates.backend.recommendation.application.JobTinhDiemGoiYNenService;
+import com.realestates.backend.recommendation.application.ThuatToanTinhDiemGoiY;
+import com.realestates.backend.recommendation.domain.LichSuXem;
+import com.realestates.backend.recommendation.infrastructure.PostgreSqlDiemGoiYRepository;
+import com.realestates.backend.recommendation.infrastructure.PostgreSqlJobLeaseRepository;
+import com.realestates.backend.recommendation.infrastructure.PostgreSqlKiemTraTinChoGoiYAdapter;
+import com.realestates.backend.recommendation.infrastructure.PostgreSqlLichSuXemRepository;
 import com.realestates.backend.wallet.application.QuanLyGoiDayTinApplicationService;
 import com.realestates.backend.wallet.domain.ViDienTu;
 import com.realestates.backend.wallet.dto.KetQuaMuaGoiResponse;
@@ -27,6 +35,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
@@ -74,7 +83,7 @@ class FlywayMigrationTests {
         assertThat(names).contains("tai_khoan", "phien_xac_thuc", "tin_bat_dong_san",
                 "phien_ban_tin", "anh_tin", "han_muc_thang", "yeu_thich_tin", "goi_day_tin",
                 "su_kien_goi", "bao_cao_vi_pham", "yeu_cau_ghi", "nhat_ky_kiem_toan",
-                "diem_goi_y", "lich_su_xem", "job_lease",
+                "diem_goi_y", "lich_su_xem", "goi_y_tai_khoan_can_tinh", "job_lease",
                 "anh_bang_chung", "thong_bao", "su_kien_vi_pham", "yeu_cau_khoa_tai_khoan",
                 "vi_dien_tu", "giao_dich_vi", "lan_mua_goi");
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='1' AND success"))
@@ -85,7 +94,65 @@ class FlywayMigrationTests {
                 .isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='4' AND success"))
                 .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='5' AND success"))
+                .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='6' AND success"))
+                .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='7' AND success"))
+                .isEqualTo(1);
         assertThat(db.flyway().validateWithResult().validationSuccessful).isTrue();
+    }
+
+    @Test
+    void runtimeRoleCanWriteViewRunJobAndReadRecommendations() throws Exception {
+        ensureRuntimeRole();
+        applyRuntimeGrants();
+        UUID owner = createAccount();
+        execute("UPDATE se214.tai_khoan SET email_da_xac_minh=true WHERE id='" + owner + "'");
+        Listing listing = createListing(owner);
+        execute("UPDATE se214.tin_bat_dong_san SET trang_thai='da_duyet', phien_ban_da_duyet_id='"
+                + listing.version() + "' WHERE id='" + listing.id() + "'");
+        Instant now = Instant.now();
+
+        try (var connection = db.connect()) {
+            SingleConnectionDataSource runtimeDataSource = new SingleConnectionDataSource(connection, true);
+            JdbcTemplate runtimeJdbc = new JdbcTemplate(runtimeDataSource);
+            PostgreSqlTaiKhoanRepository tkRepo = new PostgreSqlTaiKhoanRepository(runtimeJdbc);
+            PostgreSqlPhienXacThucRepository phienRepo = new PostgreSqlPhienXacThucRepository(runtimeJdbc);
+            DefaultAuthBrowserSessionLifecycleAdapter sessionLifecycle = new DefaultAuthBrowserSessionLifecycleAdapter(
+                    "TEST_CSRF_HMAC_SECRET_KEY_32_BYTES_MINIMUM", phienRepo);
+            CurrentPermissionAndCsrfService permService = new CurrentPermissionAndCsrfService(
+                    tkRepo, phienRepo, sessionLifecycle, List.of("https://localhost"));
+            String rawCookie = sessionLifecycle.generateRawSessionCookie();
+            phienRepo.save(PhienXacThuc.taoPhienMoi(
+                    UUID.randomUUID(), owner, sessionLifecycle.hashSessionCookie(rawCookie),
+                    0L, now, UUID.randomUUID(),
+                    "acc".getBytes(StandardCharsets.UTF_8), "ref".getBytes(StandardCharsets.UTF_8),
+                    now.plusSeconds(3600), "v1"));
+
+            PostgreSqlLichSuXemRepository lichSuRepo = new PostgreSqlLichSuXemRepository(runtimeJdbc);
+            PostgreSqlDiemGoiYRepository diemRepo = new PostgreSqlDiemGoiYRepository(runtimeJdbc);
+            PostgreSqlJobLeaseRepository leaseRepo = new PostgreSqlJobLeaseRepository(runtimeJdbc);
+            PostgreSqlKiemTraTinChoGoiYAdapter tinAdapter = new PostgreSqlKiemTraTinChoGoiYAdapter(runtimeJdbc);
+
+            runtimeJdbc.execute("SET ROLE se214_runtime");
+            try {
+                lichSuRepo.save(new LichSuXem(UUID.randomUUID(), owner, listing.id(), now.minusSeconds(10)));
+                JobTinhDiemGoiYNenService job = new JobTinhDiemGoiYNenService(
+                        leaseRepo, lichSuRepo, diemRepo, tinAdapter,
+                        new ThuatToanTinhDiemGoiY(), Clock.fixed(now, ZoneOffset.UTC), "rt-worker");
+                assertThat(job.chayJobTinhDiemNen().thanhCong()).isTrue();
+
+                GoiYApplicationService goiYService = new GoiYApplicationService(
+                        permService, tinAdapter, diemRepo, leaseRepo,
+                        new ThuatToanTinhDiemGoiY(), Clock.fixed(now, ZoneOffset.UTC), new Random(1));
+                var res = goiYService.layGoiY(rawCookie, null);
+                assertThat(res.tongSoTuNhien()).isEqualTo(1);
+                assertThat(res.goiYTuNhien().getFirst().tinId()).isEqualTo(listing.id());
+            } finally {
+                runtimeJdbc.execute("RESET ROLE");
+            }
+        }
     }
 
     @Test

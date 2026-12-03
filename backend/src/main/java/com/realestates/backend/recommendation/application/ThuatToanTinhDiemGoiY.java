@@ -128,7 +128,20 @@ public class ThuatToanTinhDiemGoiY {
             Map<UUID, ThongTinTinGoiY> mapTatCaTin,
             Instant now
     ) {
-        BigDecimal diemSoThich = tinhDiemSoThichLichSu(tin, lichSuTuongTac, mapTatCaTin, now);
+        DiemNhomSoThich hoSoNhom = tinhDiemNhomSoThich(lichSuTuongTac, mapTatCaTin, now);
+        return tinhDiemTongHop(tin, toaDoNguoiDung, hoSoNhom, now);
+    }
+
+    /**
+     * Tính điểm tổng hợp sử dụng hồ sơ nhóm sở thích đã tổng hợp một lần cho tài khoản.
+     */
+    public BigDecimal tinhDiemTongHop(
+            ThongTinTinGoiY tin,
+            ViTriToaDo toaDoNguoiDung,
+            DiemNhomSoThich hoSoNhom,
+            Instant now
+    ) {
+        BigDecimal diemSoThich = hoSoNhom != null ? hoSoNhom.tinhDiemChoTin(tin) : new BigDecimal("50.00");
         BigDecimal diemDoMoi = tinhDiemDoMoi(tin.ngayDang(), now);
         BigDecimal diemKhoangCach = tinhDiemKhoangCach(tin.toaDo(), toaDoNguoiDung);
 
