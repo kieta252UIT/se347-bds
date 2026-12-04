@@ -81,7 +81,7 @@ class PostgreSqlGoiYAdapterTests {
                     (id,tin_id,so_phien_ban,tieu_de,mo_ta,loai_giao_dich,loai_bds,gia_goc,don_vi_gia,
                      dien_tich_m2,dia_chi,khu_vuc,vi_do,kinh_do,ket_qua_so_bo,ket_qua_kiem_duyet,
                      nguoi_duyet_id,thoi_diem_quyet_dinh)
-                VALUES (?, ?, 1, 'Tin tự nhiên cận giá', 'Mô tả', 'thue', 'can_ho', 1000.0002, 'vnd_m2_ngay',
+                VALUES (?, ?, 1, 'Tin tự nhiên cận giá', 'Mô tả', 'cho_thue', 'can_ho', 1000.0002, 'vnd_m2_ngay',
                         100, 'Địa chỉ', ?, 10.7, 106.7, 'hop_le', 'da_duyet', ?, ?)
                 """, naturalVer, naturalId, khuVuc, reviewer, Timestamp.from(now));
 
@@ -97,7 +97,7 @@ class PostgreSqlGoiYAdapterTests {
                     (id,tin_id,so_phien_ban,tieu_de,mo_ta,loai_giao_dich,loai_bds,gia_goc,don_vi_gia,
                      dien_tich_m2,dia_chi,khu_vuc,vi_do,kinh_do,ket_qua_so_bo,ket_qua_kiem_duyet,
                      nguoi_duyet_id,thoi_diem_quyet_dinh)
-                VALUES (?, ?, 1, 'Tin tài trợ cận giá', 'Mô tả', 'thue', 'can_ho', 1000.0002, 'vnd_m2_ngay',
+                VALUES (?, ?, 1, 'Tin tài trợ cận giá', 'Mô tả', 'cho_thue', 'can_ho', 1000.0002, 'vnd_m2_ngay',
                         100, 'Địa chỉ', ?, 10.7, 106.7, 'hop_le', 'da_duyet', ?, ?)
                 """, sponsoredVer, sponsoredId, khuVuc, reviewer, Timestamp.from(now));
         jdbc.update("""
