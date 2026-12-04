@@ -109,6 +109,22 @@ export default function ForgotPasswordModal({ onClose, onSwitchToRegister }: For
         otp: trimmedOtp,
         matKhauMoi: newPassword,
       });
+
+      // Reset thu hồi các phiên của tài khoản đích. Logout kết thúc phiên
+      // browser hiện tại theo hợp đồng, kể cả khi browser đang ở tài khoản khác.
+      try {
+        await authService.logout();
+      } catch {
+        // Reset đã thành công; không retry ngầm vì browser có thể đã chuyển
+        // sang một phiên mới trong lúc request logout gặp lỗi.
+        setStep("done");
+        setMessage({
+          type: "success",
+          text: "Mật khẩu đã được đặt lại. Chưa hoàn tất đăng xuất ở trình duyệt này; hãy kiểm tra tài khoản hiện tại rồi chủ động đăng xuất nếu cần.",
+        });
+        return;
+      }
+
       // Khi đặt lại mật khẩu thành công, toàn bộ phiên cũ trên DB đã bị thu hồi (moc_thu_hoi + 1)
       useAuthStore.getState().clearAuth();
       setCsrfToken(null);
