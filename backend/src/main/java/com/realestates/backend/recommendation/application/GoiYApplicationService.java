@@ -205,6 +205,16 @@ public class GoiYApplicationService {
             return Collections.emptyList();
         }
 
+        // Lọc BR-01 và BR-06 tại thời điểm đọc: chỉ tin da_duyet, chủ hoat_dong và không có gói tài trợ hiệu lực
+        List<ThongTinTinGoiY> danhSachHopLe = danhSachTin.stream()
+                .filter(ThongTinTinGoiY::hopLeCongKhaiBR01)
+                .filter(t -> !t.coGoiTaiTroHieuLuc())
+                .toList();
+
+        if (danhSachHopLe.isEmpty()) {
+            return Collections.emptyList();
+        }
+
         // Nếu là người dùng có danh tính: kiểm tra trạng thái job và điểm nền
         if (taiKhoanId != null) {
             Map<UUID, BigDecimal> mapDiemNenTam;
@@ -218,11 +228,11 @@ public class GoiYApplicationService {
                             .isEmpty();
                     boolean jobFailedAfterLastSuccess = failure.isPresent()
                             && (checkpoint.isEmpty() || failure.get().isAfter(checkpoint.get()));
-                    if (staleCheckpoint || jobFailedAfterLastSuccess) {
-                        return xepHangTuNhienGanTruoc(danhSachTin, toaDoApDung, now, limit);
+                    if (staleCheckpoint || jobFailedAfterLastSuccess || jobLeaseRepository.isFallbackActive(jobName)) {
+                        return xepHangTuNhienGanTruoc(danhSachHopLe, toaDoApDung, now, limit);
                     }
                 }
-                Set<UUID> tapTinHopLe = danhSachTin.stream()
+                Set<UUID> tapTinHopLe = danhSachHopLe.stream()
                         .map(ThongTinTinGoiY::tinId)
                         .collect(Collectors.toSet());
                 List<DiemGoiY> danhSachDiemLuu = diemGoiYRepository.findByTaiKhoanId(taiKhoanId).stream()
@@ -230,7 +240,7 @@ public class GoiYApplicationService {
                         .toList();
                 boolean coDiemCongThucCu = danhSachDiemLuu.stream().anyMatch(d -> !d.laCongThucDocLapGps());
                 if (coDiemCongThucCu) {
-                    return xepHangTuNhienGanTruoc(danhSachTin, toaDoApDung, now, limit);
+                    return xepHangTuNhienGanTruoc(danhSachHopLe, toaDoApDung, now, limit);
                 }
                 mapDiemNenTam = danhSachDiemLuu.stream()
                         .collect(Collectors.toMap(DiemGoiY::tinId, DiemGoiY::diem, (d1, d2) -> d1));
@@ -240,7 +250,7 @@ public class GoiYApplicationService {
             Map<UUID, BigDecimal> mapDiemNen = mapDiemNenTam;
 
             if (!mapDiemNen.isEmpty()) {
-                return danhSachTin.stream()
+                return danhSachHopLe.stream()
                         .map(tin -> {
                             BigDecimal khoangCach = tin.toaDo() != null
                                     ? tin.toaDo().tinhKhoangCachKm(toaDoApDung)
@@ -254,6 +264,7 @@ public class GoiYApplicationService {
                                             .setScale(4, RoundingMode.HALF_UP);
                             return toDto(tin, khoangCach, diem, false);
                         })
+                        .filter(Objects::nonNull)
                         .sorted(Comparator.comparing(TinGoiYItemDto::diemGoiY, Comparator.reverseOrder())
                                 .thenComparing(TinGoiYItemDto::khoangCachKm)
                                 .thenComparing(TinGoiYItemDto::ngayDang, Comparator.reverseOrder())
@@ -264,7 +275,7 @@ public class GoiYApplicationService {
         }
 
         // Fallback: Khách hoặc Người mới hoặc job lỗi -> "Gần trước, mới sau"
-        return xepHangTuNhienGanTruoc(danhSachTin, toaDoApDung, now, limit);
+        return xepHangTuNhienGanTruoc(danhSachHopLe, toaDoApDung, now, limit);
     }
 
     private List<TinGoiYItemDto> xepHangTuNhienGanTruoc(
@@ -281,6 +292,7 @@ public class GoiYApplicationService {
                     BigDecimal diem = thuatToanTinhDiem.tinhDiemNguoiMoiHoacKhach(tin, toaDoApDung, now);
                     return toDto(tin, khoangCach, diem, false);
                 })
+                .filter(Objects::nonNull)
                 .sorted(Comparator.comparing(TinGoiYItemDto::khoangCachKm)
                         .thenComparing(TinGoiYItemDto::ngayDang, Comparator.reverseOrder())
                         .thenComparing(TinGoiYItemDto::tinId))
@@ -294,8 +306,18 @@ public class GoiYApplicationService {
             return Collections.emptyList();
         }
 
-        // Q16: Chọn ngẫu nhiên không lặp tối đa 5 tin, mọi tin có xác suất bằng nhau
-        List<ThongTinTinGoiY> danhSachXaoTron = new ArrayList<>(danhSachTaiTro);
+        // BR-01: Lọc tại thời điểm đọc chỉ giữ tin thỏa BR-01 và có gói đang hoạt động
+        List<ThongTinTinGoiY> danhSachHopLe = danhSachTaiTro.stream()
+                .filter(ThongTinTinGoiY::hopLeCongKhaiBR01)
+                .filter(ThongTinTinGoiY::coGoiTaiTroHieuLuc)
+                .toList();
+
+        if (danhSachHopLe.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        // Q16 & BR-06: Chọn ngẫu nhiên không lặp tối đa 5 tin, mọi tin có xác suất bằng nhau
+        List<ThongTinTinGoiY> danhSachXaoTron = new ArrayList<>(danhSachHopLe);
         Collections.shuffle(danhSachXaoTron, random);
 
         return danhSachXaoTron.stream()
@@ -306,10 +328,14 @@ public class GoiYApplicationService {
                             : BigDecimal.valueOf(9999);
                     return toDto(tin, khoangCach, BigDecimal.valueOf(100), true);
                 })
+                .filter(Objects::nonNull)
                 .toList();
     }
 
     private TinGoiYItemDto toDto(ThongTinTinGoiY tin, BigDecimal khoangCachKm, BigDecimal diem, boolean duocTaiTro) {
+        if (tin == null || !tin.hopLeCongKhaiBR01()) {
+            return null;
+        }
         BigDecimal viDo = tin.toaDo() != null ? tin.toaDo().viDo() : null;
         BigDecimal kinhDo = tin.toaDo() != null ? tin.toaDo().kinhDo() : null;
         return new TinGoiYItemDto(

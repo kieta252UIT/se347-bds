@@ -57,7 +57,13 @@ GRANT SELECT, INSERT, UPDATE ON
     se214.thong_bao,
     se214.yeu_cau_khoa_tai_khoan,
     se214.goi_day_tin,
-    se214.vi_dien_tu
+    se214.vi_dien_tu,
+    se214.job_lease
+TO se214_runtime;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+    se214.diem_goi_y,
+    se214.goi_y_tai_khoan_can_tinh
 TO se214_runtime;
 
 -- Cac bang lich su va nhat ky chi ghi them.
@@ -67,7 +73,8 @@ GRANT SELECT, INSERT ON
     se214.giao_dich_vi,
     se214.lan_mua_goi,
     se214.yeu_cau_ghi,
-    se214.nhat_ky_kiem_toan
+    se214.nhat_ky_kiem_toan,
+    se214.lich_su_xem
 TO se214_runtime;
 
 -- Module goi y va job lease (Task S2-04, S2-10).
