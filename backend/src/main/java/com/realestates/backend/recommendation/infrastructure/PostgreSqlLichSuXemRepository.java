@@ -186,7 +186,7 @@ public class PostgreSqlLichSuXemRepository implements LichSuXemRepository {
             return List.of();
         }
         String sql = """
-                SELECT id, tai_khoan_id, tin_id, thoi_diem_xem
+                SELECT id, tai_khoan_id, tin_id, thoi_diem_xem, ngay_xem
                 FROM se214.lich_su_xem
                 WHERE tai_khoan_id = ?
                   AND thoi_diem_xem >= ?
