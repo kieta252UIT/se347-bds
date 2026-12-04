@@ -6,62 +6,36 @@ import java.util.Optional;
 
 public interface JobLeaseRepository {
 
-    /**
-     * Cố gắng giành quyền sở hữu hoặc gia hạn lease theo phương thức nguyên tử CAS (Compare-And-Swap).
-     * @return true nếu giành được lease hoặc gia hạn thành công; false nếu tiến trình khác đang giữ lease còn hiệu lực.
-     */
     boolean acquireOrRenewLease(String jobName, String instanceId, Duration duration, Instant now);
 
-    /**
-     * Giải phóng lease khi job kết thúc.
-     */
-    boolean releaseLease(String jobName, String instanceId, Instant now);
+    Optional<String> acquireLeaseToken(String jobName, String instanceId, Duration duration, Instant now);
 
-    Optional<JobLease> findByName(String jobName);
+    boolean isLeaseHeldBy(String jobName, String instanceId, Instant now);
 
-    default boolean isLeaseHeldBy(String jobName, String instanceId, Instant now) {
-        return findByName(jobName)
-                .filter(lease -> lease.thuocVe(instanceId) && lease.conHieuLuc(now))
-                .isPresent();
-    }
+    boolean updateLastProcessedAt(String jobName, String instanceId, Instant lastProcessedAt);
 
-    default Optional<String> acquireLeaseToken(String jobName, String instanceId, Duration duration, Instant now) {
-        return acquireOrRenewLease(jobName, instanceId, duration, now)
-                ? Optional.of(instanceId)
-                : Optional.empty();
-    }
+    boolean updateLastProcessedAtWithToken(String jobName, String leaseToken, Instant lastProcessedAt);
 
-    default boolean renewLeaseWithToken(String jobName, String leaseToken, Duration duration, Instant now) {
-        return true;
-    }
+    boolean executeWithValidLease(String jobName, String leaseToken, Instant now, Runnable action);
 
-    default boolean executeWithValidLease(String jobName, String leaseToken, Instant now, Runnable action) {
-        action.run();
-        return true;
-    }
+    Optional<Instant> findLastProcessedAt(String jobName);
 
-    default boolean updateLastProcessedAtWithToken(String jobName, String leaseToken, Instant lastProcessedAt) {
-        return true;
-    }
+    Optional<Instant> findLastFailedAt(String jobName);
 
-    default boolean releaseLeaseWithToken(String jobName, String leaseToken, Instant now) {
-        return releaseLease(jobName, leaseToken, now);
-    }
-
-    default Optional<Instant> findLastProcessedAt(String jobName) {
-        return Optional.empty();
-    }
-
-    default Optional<Instant> findLastFailedAt(String jobName) {
-        return Optional.empty();
-    }
-
-    default boolean recordFailure(String jobName, String leaseToken, Instant failedAt) {
-        return false;
-    }
+    boolean recordFailure(String jobName, String leaseToken, Instant failedAt);
 
     default boolean recordAcquireFailure(String jobName, String instanceId, Instant failedAt) {
         return false;
+    }
+
+    boolean releaseLease(String jobName, String instanceId, Instant now);
+
+    boolean releaseLeaseWithToken(String jobName, String leaseToken, Instant now);
+
+    Optional<JobLease> findByName(String jobName);
+
+    default boolean renewLeaseWithToken(String jobName, String leaseToken, Duration duration, Instant now) {
+        return true;
     }
 
     default boolean isFallbackActive(String jobName) {

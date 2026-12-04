@@ -7,6 +7,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -167,6 +168,31 @@ public class ThuatToanTinhDiemGoiY {
                 .divide(new BigDecimal("0.70"), 4, RoundingMode.HALF_UP);
     }
 
+    /** Điểm lịch sử/độ mới độc lập GPS, được lưu làm điểm nền. */
+    public BigDecimal tinhDiemNenLichSu(
+            ThongTinTinGoiY tin,
+            List<LichSuXem> lichSuTuongTac,
+            Map<UUID, ThongTinTinGoiY> mapTatCaTin,
+            Instant now
+    ) {
+        return tinhDiemNenLichSu(tin, lichSuTuongTac, List.of(), mapTatCaTin, now);
+    }
+
+    /** Điểm lịch sử/độ mới độc lập GPS, kết hợp cả lượt xem và danh sách tin yêu thích hiện hành. */
+    public BigDecimal tinhDiemNenLichSu(
+            ThongTinTinGoiY tin,
+            List<LichSuXem> lichSuTuongTac,
+            List<UUID> tinYeuThichIds,
+            Map<UUID, ThongTinTinGoiY> mapTatCaTin,
+            Instant now
+    ) {
+        BigDecimal preference = tinhDiemSoThichLichSu(tin, lichSuTuongTac, tinYeuThichIds, mapTatCaTin);
+        BigDecimal recency = tinhDiemDoMoi(tin.ngayDang(), now);
+        return preference.multiply(TRONG_SO_SO_THICH)
+                .add(recency.multiply(TRONG_SO_DO_MOI))
+                .divide(new BigDecimal("0.70"), 4, RoundingMode.HALF_UP);
+    }
+
     /**
      * Tính điểm vị trí GPS ở bước đọc để cộng cùng điểm nền phiên bản 2.
      */
@@ -204,6 +230,54 @@ public class ThuatToanTinhDiemGoiY {
     ) {
         DiemNhomSoThich diemNhom = tinhDiemNhomSoThich(lichSuTuongTac, mapTatCaTin, now);
         return diemNhom.tinhDiemChoTin(tin);
+    }
+
+    /**
+     * Tính điểm sở thích S_preference (thang điểm 0 - 100) dựa trên lịch sử xem và danh sách yêu thích.
+     */
+    public BigDecimal tinhDiemSoThichLichSu(
+            ThongTinTinGoiY tin,
+            List<LichSuXem> lichSuTuongTac,
+            List<UUID> tinYeuThichIds,
+            Map<UUID, ThongTinTinGoiY> mapTatCaTin
+    ) {
+        if (mapTatCaTin == null) {
+            return new BigDecimal("50.00");
+        }
+
+        List<ThongTinTinGoiY> cacTinTuongTac = new ArrayList<>();
+        if (lichSuTuongTac != null) {
+            lichSuTuongTac.stream()
+                    .map(ls -> mapTatCaTin.get(ls.tinId()))
+                    .filter(Objects::nonNull)
+                    .forEach(cacTinTuongTac::add);
+        }
+        if (tinYeuThichIds != null) {
+            tinYeuThichIds.stream()
+                    .map(mapTatCaTin::get)
+                    .filter(Objects::nonNull)
+                    .forEach(cacTinTuongTac::add);
+        }
+
+        if (cacTinTuongTac.isEmpty()) {
+            return new BigDecimal("50.00");
+        }
+
+        // Tỷ lệ trùng loại BĐS
+        long soTinTrungLoai = cacTinTuongTac.stream()
+                .filter(t -> t.loaiBds() != null && t.loaiBds().equalsIgnoreCase(tin.loaiBds()))
+                .count();
+        double tiLeTrungLoai = (double) soTinTrungLoai / cacTinTuongTac.size();
+
+        // Tỷ lệ trùng khu vực
+        long soTinTrungKhuVuc = cacTinTuongTac.stream()
+                .filter(t -> t.khuVuc() != null && t.khuVuc().equalsIgnoreCase(tin.khuVuc()))
+                .count();
+        double tiLeTrungKhuVuc = (double) soTinTrungKhuVuc / cacTinTuongTac.size();
+
+        // Điểm sở thích = 60% loại BĐS + 40% khu vực (quy về thang 100)
+        double score = (tiLeTrungLoai * 60.0) + (tiLeTrungKhuVuc * 40.0);
+        return BigDecimal.valueOf(Math.min(100.0, Math.max(0.0, score))).setScale(2, RoundingMode.HALF_UP);
     }
 
     /**

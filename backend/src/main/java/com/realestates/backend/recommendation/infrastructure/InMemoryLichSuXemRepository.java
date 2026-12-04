@@ -35,12 +35,21 @@ public class InMemoryLichSuXemRepository implements LichSuXemRepository {
     }
 
     @Override
-    public void save(LichSuXem lichSu) {
-        if (lichSu != null) {
+    public synchronized void save(LichSuXem lichSu) {
+        if (lichSu == null) {
+            return;
+        }
+        // TS2-09: Cùng tài khoản xem cùng tin nhiều lần trong một ngày theo giờ Việt Nam chỉ ghi 1 dòng
+        boolean daTonTai = store.stream().anyMatch(ls ->
+                ls.taiKhoanId().equals(lichSu.taiKhoanId())
+                && ls.tinId().equals(lichSu.tinId())
+                && ls.ngayXem().equals(lichSu.ngayXem())
+        );
+        if (!daTonTai) {
             store.add(lichSu);
-            if (lichSu.taiKhoanId() != null) {
-                taiKhoanCanTinh.merge(lichSu.taiKhoanId(), 1L, Long::sum);
-            }
+        }
+        if (lichSu.taiKhoanId() != null) {
+            taiKhoanCanTinh.merge(lichSu.taiKhoanId(), 1L, Long::sum);
         }
     }
 
@@ -53,23 +62,27 @@ public class InMemoryLichSuXemRepository implements LichSuXemRepository {
     }
 
     @Override
-    public boolean saveIfTinCongKhai(LichSuXem lichSu) {
+    public synchronized boolean saveIfTinCongKhai(LichSuXem lichSu) {
         return saveIfTinCongKhai(lichSu, null);
     }
 
     @Override
-    public boolean saveIfTinCongKhai(LichSuXem lichSu, Map<UUID, TaiKhoan> lockedAccounts) {
+    public synchronized boolean saveIfTinCongKhai(LichSuXem lichSu, Map<UUID, TaiKhoan> lockedAccounts) {
         if (lichSu == null || lichSu.tinId() == null) {
             return false;
         }
         if (kiemTraTinPort != null && !kiemTraTinPort.kiemTraTinHopLeCongKhai(lichSu.tinId(), lichSu.thoiDiemXem())) {
             return false;
         }
-        if (lockedAccounts != null) {
-            Optional<UUID> chuTinOpt = findChuTinId(lichSu.tinId());
+        if (lockedAccounts != null && kiemTraTinPort instanceof InMemoryKiemTraTinChoGoiYAdapter adapter) {
+            Optional<UUID> chuTinOpt = adapter.timChuTinId(lichSu.tinId());
             if (chuTinOpt.isPresent()) {
                 TaiKhoan chuTin = lockedAccounts.get(chuTinOpt.get());
-                if (chuTin != null && chuTin.getTrangThai() != TrangThaiTaiKhoan.HOAT_DONG) {
+                if (chuTin == null) {
+                    if (adapter.coTinTrongKhoThat(lichSu.tinId())) {
+                        throw new ChuTinChuaDuocKhoaException(chuTinOpt.get());
+                    }
+                } else if (chuTin.getTrangThai() != TrangThaiTaiKhoan.HOAT_DONG) {
                     return false;
                 }
             }

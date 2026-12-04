@@ -1,18 +1,18 @@
 package com.realestates.backend.recommendation.application;
 
 import com.realestates.backend.auth.application.CurrentPermissionAndCsrfService;
-import com.realestates.backend.auth.domain.PrincipalPhienHienTai;
 import com.realestates.backend.auth.domain.ThaoTacNghiepVu;
 import com.realestates.backend.listing.exception.ListingNotFoundException;
 import com.realestates.backend.recommendation.domain.LichSuXem;
 import com.realestates.backend.recommendation.domain.LichSuXemRepository;
+import com.realestates.backend.recommendation.domain.LichSuXemRepository.ChuTinChuaDuocKhoaException;
 import com.realestates.backend.recommendation.dto.GhiNhanTuongTacRequest;
 import com.realestates.backend.recommendation.infrastructure.KiemTraTinChoGoiYPort;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -47,23 +47,12 @@ public class TuongTacApplicationService {
     }
 
     /**
-     * Ghi nhận tương tác của người dùng theo quyền (FR-03, UC-03, Q28, BR-01).
-     * - Khách: Xem tin công khai bình thường, không ghi vào CSDL lich_su_xem định danh (trả về false).
-     * - Người dùng: Kiểm tra tin thỏa BR-01 và lưu lịch sử tương tác để cập nhật điểm gợi ý nền (trả về true).
-     * - Tin không tồn tại hoặc không thỏa BR-01: Báo lỗi KHONG_TIM_THAY (ListingNotFoundException).
+     * Ghi nhận lượt xem tin đăng theo Ma trận quyền Sprint 2 (#24, UC-03, AC-03.2, S2-10, TS2-09).
+     * Kiểm lại quyền phiên, vai trò và điều kiện BR-01 dưới khóa trong cùng giao dịch ghi.
      */
-    public boolean ghiNhanTuongTac(String rawSessionCookie, GhiNhanTuongTacRequest request) {
-        Objects.requireNonNull(request, "request không được null");
-        return ghiNhanLuotXem(rawSessionCookie, request.tinId());
-    }
-
-    /**
-     * Ghi nhận lượt xem qua endpoint với kiểm tra quyền nghiêm ngặt (401/403)
-     * và khóa chủ tin + tin đăng dưới transaction (BR-01).
-     */
-    public boolean ghiNhanLuotXem(String rawSessionCookie, UUID tinId) {
-        Objects.requireNonNull(tinId, "tinId không được null");
-        List<UUID> taiKhoanLienQuanIds = lichSuXemRepository.findChuTinId(tinId)
+    public boolean ghiNhanLuotXem(String rawSessionCookie, UUID listingId) {
+        Objects.requireNonNull(listingId, "listingId không được null");
+        List<UUID> taiKhoanLienQuanIds = lichSuXemRepository.findChuTinId(listingId)
                 .map(List::of)
                 .orElseGet(List::of);
 
@@ -74,30 +63,36 @@ public class TuongTacApplicationService {
                         ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN,
                         taiKhoanLienQuanIds,
                         () -> null,
-                        tinId,
+                        listingId,
                         ignored -> {},
-                        java.util.Map.of(),
+                        Map.of(),
                         (principal, lockedAccounts) -> {
                             Instant now = clock.instant();
-                            if (!kiemTraTinPort.kiemTraTinHopLeCongKhai(tinId, now)) {
+                            if (!kiemTraTinPort.kiemTraTinHopLeCongKhai(listingId, now)) {
                                 throw new ListingNotFoundException();
                             }
-                            boolean daLuu = lichSuXemRepository.saveIfTinCongKhai(
-                                    LichSuXem.taoMoi(principal.getTaiKhoanId(), tinId, now),
-                                    lockedAccounts
-                            );
-                            if (!daLuu) {
+                            LichSuXem lichSu = LichSuXem.taoMoi(principal.getTaiKhoanId(), listingId, now);
+                            if (!lichSuXemRepository.saveIfTinCongKhai(lichSu, lockedAccounts)) {
                                 throw new ListingNotFoundException();
                             }
                             return true;
                         }
                 );
-            } catch (LichSuXemRepository.ChuTinChuaDuocKhoaException ex) {
+            } catch (ChuTinChuaDuocKhoaException ex) {
                 if (daThuLai) {
                     throw ex;
                 }
                 taiKhoanLienQuanIds = List.of(ex.getChuTinId());
             }
         }
+    }
+
+    /**
+     * Ghi nhận tương tác tương thích với DTO GhiNhanTuongTacRequest.
+     */
+    public boolean ghiNhanTuongTac(String rawSessionCookie, GhiNhanTuongTacRequest request) {
+        Objects.requireNonNull(request, "request không được null");
+        Objects.requireNonNull(request.tinId(), "tinId không được null");
+        return ghiNhanLuotXem(rawSessionCookie, request.tinId());
     }
 }

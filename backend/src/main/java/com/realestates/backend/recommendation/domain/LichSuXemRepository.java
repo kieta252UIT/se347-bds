@@ -24,19 +24,6 @@ public interface LichSuXemRepository {
         return saveIfTinCongKhai(lichSu);
     }
 
-    final class ChuTinChuaDuocKhoaException extends RuntimeException {
-        private final UUID chuTinId;
-
-        public ChuTinChuaDuocKhoaException(UUID chuTinId) {
-            super("Chủ tin chưa được khóa trước khi kiểm tra BR-01");
-            this.chuTinId = chuTinId;
-        }
-
-        public UUID getChuTinId() {
-            return chuTinId;
-        }
-    }
-
     List<LichSuXem> findByTaiKhoanId(UUID taiKhoanId);
 
     /**
@@ -64,17 +51,23 @@ public interface LichSuXemRepository {
         return Map.of();
     }
 
-    /**
-     * Đọc danh sách tài khoản đang cần tính lại điểm gợi ý kèm phiên bản đánh dấu.
-     */
     default Map<UUID, Long> findTaiKhoanCanTinhDiem() {
         return Map.of();
     }
 
-    /**
-     * Xác nhận đã tính điểm thành công cho các tài khoản theo đúng phiên bản đã đọc.
-     */
     default void xacNhanDaTinhDiem(Map<UUID, Long> daXuLyTheoPhienBan) {
-        // Mặc định no-op
+    }
+
+    final class ChuTinChuaDuocKhoaException extends RuntimeException {
+        private final UUID chuTinId;
+
+        public ChuTinChuaDuocKhoaException(UUID chuTinId) {
+            super("Chủ tin chưa được khóa trước khi kiểm tra BR-01");
+            this.chuTinId = chuTinId;
+        }
+
+        public UUID getChuTinId() {
+            return chuTinId;
+        }
     }
 }

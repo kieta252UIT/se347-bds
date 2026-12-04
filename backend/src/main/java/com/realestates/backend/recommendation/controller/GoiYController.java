@@ -30,6 +30,15 @@ public class GoiYController {
     private final TuongTacApplicationService tuongTacApplicationService;
     private final AuthSessionCookieConfig authSessionCookieConfig;
 
+    public GoiYController(
+            GoiYApplicationService goiYApplicationService,
+            AuthSessionCookieConfig authSessionCookieConfig
+    ) {
+        this.goiYApplicationService = Objects.requireNonNull(goiYApplicationService, "goiYApplicationService không được null");
+        this.tuongTacApplicationService = null;
+        this.authSessionCookieConfig = Objects.requireNonNull(authSessionCookieConfig, "authSessionCookieConfig không được null");
+    }
+
     @Autowired
     public GoiYController(
             GoiYApplicationService goiYApplicationService,
