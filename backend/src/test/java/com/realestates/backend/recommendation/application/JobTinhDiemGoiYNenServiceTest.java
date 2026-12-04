@@ -1451,4 +1451,21 @@ class JobTinhDiemGoiYNenServiceTest {
         assertFalse(diemGoiYRepository.findByTaiKhoanId(userB).isEmpty());
         assertTrue(lichSuXemRepository.findTaiKhoanCanTinhDiem().isEmpty());
     }
+
+    @Test
+    @DisplayName("Review 3: Heartbeat đến muộn sau khi nhả lease bị từ chối và worker B giành được lease ngay")
+    void testHeartbeatDenMuonSauKhiNhaLeaseBiTuChoiVaWorkerBCoTheGianhNgay() {
+        String tokenA = leaseRepository.acquireLeaseToken(
+                JobTinhDiemGoiYNenService.TEN_JOB, "worker-a", Duration.ofMinutes(2), now).orElseThrow();
+        assertTrue(leaseRepository.releaseLeaseWithToken(
+                JobTinhDiemGoiYNenService.TEN_JOB, tokenA, now.plusSeconds(5)));
+
+        assertFalse(leaseRepository.renewLeaseWithToken(
+                JobTinhDiemGoiYNenService.TEN_JOB, tokenA, Duration.ofMinutes(2), now.plusSeconds(4)),
+                "Token cũ phải mất hiệu lực ngay khi nhả lease");
+
+        assertTrue(leaseRepository.acquireLeaseToken(
+                JobTinhDiemGoiYNenService.TEN_JOB, "worker-b", Duration.ofMinutes(2), now.plusSeconds(5)).isPresent(),
+                "Worker B phải giành được lease ngay sau khi A nhả");
+    }
 }

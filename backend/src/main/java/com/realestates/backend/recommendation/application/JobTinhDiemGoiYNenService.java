@@ -407,6 +407,8 @@ public class JobTinhDiemGoiYNenService implements TrangThaiJobGoiYPort {
                     dangKichHoatFallback = false;
                     thoiDiemLoiGanNhat = null;
                     thongDiepLoiGanNhat = null;
+                    heartbeatFuture.cancel(true);
+                    heartbeatExecutor.shutdownNow();
                     nhaLeaseAnToan(activeToken);
                     return new KetQuaChayJob(
                             true,
@@ -476,13 +478,15 @@ public class JobTinhDiemGoiYNenService implements TrangThaiJobGoiYPort {
                         tatCaDiemMoi.add(new DiemGoiY(userId, tin.tinId(), diem, mocKetThuc));
                         daTinhTin++;
                     }
-                    Long verDiem = taiKhoanCanTinhTuDiem.get(userId);
-                    if (verDiem != null) {
-                        daTinhTuDiem.put(userId, verDiem);
-                    }
-                    Long version = taiKhoanCanTinhTuXem.get(userId);
-                    if (version != null && !lichSuXemRepository.coTuongTacSau(userId, mocKetThuc)) {
-                        daTinhTuXem.put(userId, version);
+                    if (!lichSuXemRepository.coTuongTacSau(userId, mocKetThuc)) {
+                        Long verDiem = taiKhoanCanTinhTuDiem.get(userId);
+                        if (verDiem != null) {
+                            daTinhTuDiem.put(userId, verDiem);
+                        }
+                        Long version = taiKhoanCanTinhTuXem.get(userId);
+                        if (version != null) {
+                            daTinhTuXem.put(userId, version);
+                        }
                     }
                 }
 
@@ -517,6 +521,8 @@ public class JobTinhDiemGoiYNenService implements TrangThaiJobGoiYPort {
                 dangKichHoatFallback = false;
                 thoiDiemLoiGanNhat = null;
                 thongDiepLoiGanNhat = null;
+                heartbeatFuture.cancel(true);
+                heartbeatExecutor.shutdownNow();
                 nhaLeaseAnToan(activeToken);
 
                 return new KetQuaChayJob(
@@ -543,7 +549,7 @@ public class JobTinhDiemGoiYNenService implements TrangThaiJobGoiYPort {
                     }
                 }
             } finally {
-                heartbeatFuture.cancel(false);
+                heartbeatFuture.cancel(true);
                 heartbeatExecutor.shutdownNow();
             }
         }

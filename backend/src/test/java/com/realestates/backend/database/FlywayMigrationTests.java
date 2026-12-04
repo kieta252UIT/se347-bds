@@ -360,6 +360,42 @@ class FlywayMigrationTests {
     }
 
     @Test
+    void upgradeFromLegacyTask17CommitF03ea3eMigratesAndValidatesWithCurrentMigrations() throws Exception {
+        db.resetSchema();
+        copyMigration("V1__khoi_tao_schema_sprint_1.sql");
+        copyMigration("V2__thiet_ke_goi_y_va_job_lease.sql");
+        copyMigration("V3__bao_cao_vi_pham_yeu_cau_khoa_va_quan_tri.sql");
+        copyMigration("V4__vi_dien_tu_so_giao_dich_va_lan_mua_goi.sql");
+        // SQL gốc của V5 trong commit f03ea3e
+        Files.writeString(temporaryMigrations.resolve("V5__them_fencing_token_cho_job_lease.sql"), """
+                -- Mỗi lần giành lease phát hành một fencing token mới để chặn worker cũ ghi trễ và lưu mốc lỗi dùng chung.
+                ALTER TABLE se214.job_lease
+                    ADD COLUMN IF NOT EXISTS lease_token text NOT NULL DEFAULT gen_random_uuid()::text;
+
+                ALTER TABLE se214.job_lease
+                    ADD COLUMN IF NOT EXISTS last_failed_at timestamptz;
+                """);
+        copyMigration("V6__them_last_processed_at_cho_job_lease.sql");
+
+        String location = temporaryLocation();
+        assertThat(db.flyway(location).migrate().migrationsExecuted).isEqualTo(6);
+
+        UUID owner = createAccount();
+        Listing listing = createListing(owner);
+        execute("INSERT INTO se214.diem_goi_y(tai_khoan_id, tin_id, diem) VALUES ('" + owner + "','" + listing.id() + "', 65)");
+        execute("INSERT INTO se214.job_lease(job_name, instance_id, lease_until, lease_token) "
+                + "VALUES ('JOB_TINH_DIEM_GOI_Y', 'worker-f03', CURRENT_TIMESTAMP, 'token-f03')");
+
+        assertThat(db.flyway().migrate().migrationsExecuted).isEqualTo(5);
+        assertThat(db.flyway().validateWithResult().validationSuccessful).isTrue();
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='5' AND success")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='11' AND success")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.diem_goi_y WHERE tai_khoan_id='" + owner + "' AND phien_ban_cong_thuc=1")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.goi_y_tai_khoan_can_tinh WHERE tai_khoan_id='" + owner + "'")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.job_lease WHERE job_name='JOB_TINH_DIEM_GOI_Y' AND lease_token='token-f03'")).isEqualTo(1);
+    }
+
+    @Test
     void callbackStopsWhenTargetV8WasUnexpectedlyModifiedDuringUpgradeFrom7e4468e() throws Exception {
         db.resetSchema();
         copyMigration("V1__khoi_tao_schema_sprint_1.sql");
