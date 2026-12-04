@@ -137,6 +137,14 @@ class FlywayMigrationTests {
         copyMigration("V2__thiet_ke_goi_y_va_job_lease.sql");
         copyMigration("V3__bao_cao_vi_pham_yeu_cau_khoa_va_quan_tri.sql");
         copyMigration("V4__vi_dien_tu_so_giao_dich_va_lan_mua_goi.sql");
+        // Xác nhận bộ V1, V3, V4 đầu vào khớp đúng checksum cố định của commit 6df2646
+        try (var v1 = Files.newInputStream(temporaryMigrations.resolve("V1__khoi_tao_schema_sprint_1.sql"));
+             var v3 = Files.newInputStream(temporaryMigrations.resolve("V3__bao_cao_vi_pham_yeu_cau_khoa_va_quan_tri.sql"));
+             var v4 = Files.newInputStream(temporaryMigrations.resolve("V4__vi_dien_tu_so_giao_dich_va_lan_mua_goi.sql"))) {
+            assertThat(LegacyTask14ChecksumAlignmentCallback.flywayChecksum(v1)).isEqualTo(-243877849);
+            assertThat(LegacyTask14ChecksumAlignmentCallback.flywayChecksum(v3)).isEqualTo(1984782283);
+            assertThat(LegacyTask14ChecksumAlignmentCallback.flywayChecksum(v4)).isEqualTo(-1673645433);
+        }
         String location = temporaryLocation();
         assertThat(db.flyway(location).migrate().migrationsExecuted).isEqualTo(4);
 
@@ -207,6 +215,14 @@ class FlywayMigrationTests {
                 """);
         copyMigration("V3__bao_cao_vi_pham_yeu_cau_khoa_va_quan_tri.sql");
         copyMigration("V4__vi_dien_tu_so_giao_dich_va_lan_mua_goi.sql");
+        // Xác nhận bộ V1, V3, V4 đầu vào khớp đúng checksum cố định của commit 6df2646
+        try (var v1 = Files.newInputStream(temporaryMigrations.resolve("V1__khoi_tao_schema_sprint_1.sql"));
+             var v3 = Files.newInputStream(temporaryMigrations.resolve("V3__bao_cao_vi_pham_yeu_cau_khoa_va_quan_tri.sql"));
+             var v4 = Files.newInputStream(temporaryMigrations.resolve("V4__vi_dien_tu_so_giao_dich_va_lan_mua_goi.sql"))) {
+            assertThat(LegacyTask14ChecksumAlignmentCallback.flywayChecksum(v1)).isEqualTo(-243877849);
+            assertThat(LegacyTask14ChecksumAlignmentCallback.flywayChecksum(v3)).isEqualTo(1984782283);
+            assertThat(LegacyTask14ChecksumAlignmentCallback.flywayChecksum(v4)).isEqualTo(-1673645433);
+        }
         String location = temporaryLocation();
         assertThat(db.flyway(location).migrate().migrationsExecuted).isEqualTo(4);
 
@@ -316,6 +332,10 @@ class FlywayMigrationTests {
         Listing listing = createListing(owner);
         execute("INSERT INTO se214.diem_goi_y(tai_khoan_id, tin_id, diem, phien_ban_cong_thuc) VALUES ('"
                 + owner + "','" + listing.id() + "', 65, 1)");
+        UUID zeroVersionUser = createAccount();
+        Listing zeroVersionListing = createListing(zeroVersionUser);
+        execute("INSERT INTO se214.diem_goi_y(tai_khoan_id, tin_id, diem, phien_ban_cong_thuc) VALUES ('"
+                + zeroVersionUser + "','" + zeroVersionListing.id() + "', 70, 0)");
         execute("INSERT INTO se214.lich_su_xem(id, tai_khoan_id, tin_id) VALUES ('"
                 + UUID.randomUUID() + "','" + owner + "','" + listing.id() + "')");
         execute("INSERT INTO se214.job_lease(job_name, instance_id, lease_until, lease_token) "
@@ -326,6 +346,8 @@ class FlywayMigrationTests {
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='9' AND success")).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='10' AND success")).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.diem_goi_y WHERE tai_khoan_id='" + owner + "' AND phien_ban_cong_thuc=1")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.diem_goi_y WHERE tai_khoan_id='" + zeroVersionUser + "' AND phien_ban_cong_thuc=1")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.goi_y_tai_khoan_can_tinh WHERE tai_khoan_id='" + zeroVersionUser + "'")).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.lich_su_xem WHERE tai_khoan_id='" + owner + "' AND ngay_xem IS NOT NULL")).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM se214.job_lease WHERE job_name='JOB_TINH_DIEM_GOI_Y' AND lease_token='token-7e4'")).isEqualTo(1);
         // Ràng buộc V10 phải chặn phien_ban_cong_thuc = 0 sau khi nâng cấp từ V8 cũ của 7e4468e
@@ -419,7 +441,17 @@ class FlywayMigrationTests {
                 """;
         Files.writeString(temporaryMigrations.resolve("V8__them_phien_ban_cong_thuc_diem_goi_y.sql"), v8Legacy);
         assertThat(db.flyway(temporaryLocation()).migrate().migrationsExecuted).isEqualTo(8);
-        int oldV8Checksum = LegacyTask14ChecksumAlignmentCallback.flywayChecksum(v8Legacy);
+        var checksumsBefore = new java.util.LinkedHashMap<String, Integer>();
+        for (String ver : List.of("2", "5", "7", "8")) {
+            try (var conn = db.connect();
+                 var ps = conn.prepareStatement("SELECT checksum FROM se214.flyway_schema_history WHERE version = ?")) {
+                ps.setString(1, ver);
+                try (var rs = ps.executeQuery()) {
+                    assertThat(rs.next()).isTrue();
+                    checksumsBefore.put(ver, rs.getInt(1));
+                }
+            }
+        }
 
         Path tamperedTargetDir = Files.createTempDirectory("tampered-v8-target");
         try {
@@ -446,8 +478,11 @@ class FlywayMigrationTests {
             String tamperedLocation = "filesystem:" + tamperedTargetDir.toAbsolutePath().toString().replace('\\', '/');
             var validateResult = db.flyway(tamperedLocation).validateWithResult();
             assertThat(validateResult.validationSuccessful).isFalse();
-            assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='8' AND checksum=" + oldV8Checksum))
-                    .isEqualTo(1);
+            for (var entry : checksumsBefore.entrySet()) {
+                assertThat(count("SELECT count(*) FROM se214.flyway_schema_history WHERE version='"
+                        + entry.getKey() + "' AND checksum=" + entry.getValue()))
+                        .isEqualTo(1);
+            }
         } finally {
             try (var walk = Files.walk(tamperedTargetDir)) {
                 walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {

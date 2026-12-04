@@ -149,14 +149,18 @@ public class LegacyTask14ChecksumAlignmentCallback implements Callback {
             if (!schemaHistoryExists(connection)) {
                 return;
             }
+            // Kiểm tra toàn bộ checksum đích trước khi thực hiện bất kỳ câu UPDATE nào trên flyway_schema_history
             for (var entry : LEGACY_CHECKSUMS.entrySet()) {
                 String version = entry.getKey();
                 Integer verifiedChecksum = VERIFIED_TARGET_CHECKSUMS.get(version);
                 Integer resolvedChecksum = currentChecksumFor(context, version);
                 if (verifiedChecksum == null || !verifiedChecksum.equals(resolvedChecksum)) {
-                    // Dừng cập nhật nếu file migration đích đã bị sửa khác checksum chuẩn đã xác minh
-                    continue;
+                    return;
                 }
+            }
+            for (var entry : LEGACY_CHECKSUMS.entrySet()) {
+                String version = entry.getKey();
+                Integer verifiedChecksum = VERIFIED_TARGET_CHECKSUMS.get(version);
                 for (Integer legacyChecksum : entry.getValue()) {
                     try (PreparedStatement update = connection.prepareStatement(
                             "UPDATE se214.flyway_schema_history SET checksum = ? "
