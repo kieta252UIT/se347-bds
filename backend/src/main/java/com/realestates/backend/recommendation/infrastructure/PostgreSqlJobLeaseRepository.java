@@ -55,7 +55,7 @@ public class PostgreSqlJobLeaseRepository implements JobLeaseRepository {
                               lease_token = EXCLUDED.lease_token,
                               lease_until = EXCLUDED.lease_until,
                               last_heartbeat = EXCLUDED.last_heartbeat
-                WHERE se214.job_lease.lease_until < ?
+                WHERE se214.job_lease.lease_until <= ?
                    OR se214.job_lease.instance_id = ?
                 """;
         int rows = jdbcTemplate.update(
@@ -177,7 +177,8 @@ public class PostgreSqlJobLeaseRepository implements JobLeaseRepository {
     @Override
     public boolean releaseLeaseWithToken(String jobName, String leaseToken, Instant now) {
         return jdbcTemplate.update("""
-                UPDATE se214.job_lease SET lease_until = ?
+                UPDATE se214.job_lease
+                SET lease_until = ?, lease_token = gen_random_uuid()::text
                 WHERE job_name = ? AND lease_token = ?
                 """, Timestamp.from(now), jobName, leaseToken) > 0;
     }

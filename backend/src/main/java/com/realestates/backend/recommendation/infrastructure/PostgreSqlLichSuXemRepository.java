@@ -284,4 +284,18 @@ public class PostgreSqlLichSuXemRepository implements LichSuXemRepository {
             }
         }
     }
+
+    @Override
+    public boolean coTuongTacSau(UUID taiKhoanId, Instant mocThoiGian) {
+        if (taiKhoanId == null || mocThoiGian == null) {
+            return false;
+        }
+        Boolean exists = jdbcTemplate.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM se214.lich_su_xem WHERE tai_khoan_id = ? AND thoi_diem_xem > ?)",
+                Boolean.class,
+                taiKhoanId,
+                Timestamp.from(mocThoiGian)
+        );
+        return Boolean.TRUE.equals(exists);
+    }
 }

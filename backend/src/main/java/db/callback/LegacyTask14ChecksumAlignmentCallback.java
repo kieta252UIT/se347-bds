@@ -83,6 +83,15 @@ public class LegacyTask14ChecksumAlignmentCallback implements Callback {
                 ADD COLUMN IF NOT EXISTS last_failed_at timestamptz;
             """;
 
+    private static final String V5_LEGACY_F03EA3E = """
+            -- Mỗi lần giành lease phát hành một fencing token mới để chặn worker cũ ghi trễ và lưu mốc lỗi dùng chung.
+            ALTER TABLE se214.job_lease
+                ADD COLUMN IF NOT EXISTS lease_token text NOT NULL DEFAULT gen_random_uuid()::text;
+
+            ALTER TABLE se214.job_lease
+                ADD COLUMN IF NOT EXISTS last_failed_at timestamptz;
+            """;
+
     private static final String V7_LEGACY_7E4468E = """
             -- Bảng đánh dấu tài khoản cần tính lại điểm gợi ý trong cùng transaction ghi tương tác (xem tin / yêu thích),
             -- tránh bỏ sót tương tác commit muộn sau khi job đã tiến checkpoint.
@@ -110,7 +119,7 @@ public class LegacyTask14ChecksumAlignmentCallback implements Callback {
 
     private static final Map<String, List<Integer>> LEGACY_CHECKSUMS = Map.of(
             "2", List.of(flywayChecksum(V2_LEGACY_TASK14)),
-            "5", List.of(flywayChecksum(V5_LEGACY_7E4468E)),
+            "5", List.of(flywayChecksum(V5_LEGACY_7E4468E), flywayChecksum(V5_LEGACY_F03EA3E)),
             "7", List.of(flywayChecksum(V7_LEGACY_7E4468E)),
             "8", List.of(flywayChecksum(V8_LEGACY_7E4468E))
     );
