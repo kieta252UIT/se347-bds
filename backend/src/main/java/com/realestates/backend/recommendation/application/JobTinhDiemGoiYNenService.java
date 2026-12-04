@@ -5,7 +5,6 @@ import com.realestates.backend.recommendation.domain.DiemGoiYRepository;
 import com.realestates.backend.recommendation.domain.JobLeaseRepository;
 import com.realestates.backend.recommendation.domain.LichSuXem;
 import com.realestates.backend.recommendation.domain.LichSuXemRepository;
-import com.realestates.backend.recommendation.domain.ViTriToaDo;
 import com.realestates.backend.recommendation.infrastructure.KiemTraTinChoGoiYPort;
 import com.realestates.backend.recommendation.infrastructure.KiemTraTinChoGoiYPort.ThongTinTinGoiY;
 import java.math.BigDecimal;
@@ -13,6 +12,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -345,6 +346,7 @@ public class JobTinhDiemGoiYNenService implements TrangThaiJobGoiYPort {
                 }
 
                 // Đọc hàng đợi phiên bản trước khi chốt mốc trên để không bỏ sót lượt xem xuất hiện trước khi đọc hàng đợi
+                Map<UUID, Long> taiKhoanCanTinhTuDiem = diemGoiYRepository.findTaiKhoanCanTinhLai();
                 Map<UUID, Long> taiKhoanCanTinhTuXem = lichSuXemRepository.findTaiKhoanCanTinhDiem();
                 Instant mocTrenQuet = clock.instant();
                 if (mocTrenQuet.isBefore(now)) {
@@ -367,9 +369,17 @@ public class JobTinhDiemGoiYNenService implements TrangThaiJobGoiYPort {
                 }
 
                 // a. Luôn đưa tài khoản đang chờ trong hàng đợi vào tập cần tính (kể cả lượt đầu)
-                Set<UUID> tapUserId = new LinkedHashSet<>(taiKhoanCanTinhTuXem.keySet());
+                Set<UUID> tapUserId = new LinkedHashSet<>();
+                tapUserId.addAll(taiKhoanCanTinhTuDiem.keySet());
+                tapUserId.addAll(taiKhoanCanTinhTuXem.keySet());
                 if (cuaSoCapNhatTuongTac != null || checkpoint == null || tapUserId.isEmpty()) {
                     tapUserId.addAll(lichSuXemRepository.findTaiKhoanCoTuongTacTrongKhoang(tuThoiDiemQuet, mocKetThuc));
+                    tapUserId.addAll(diemGoiYRepository.findTaiKhoanCanTinhLaiTrongKhoang(tuThoiDiemQuet, mocKetThuc));
+                }
+                Instant mocHetHanTu = tuThoiDiemQuet.minus(CUA_SO_LICH_SU_MAC_DINH_30_NGAY);
+                Instant mocHetHanDen = mocKetThuc.minus(CUA_SO_LICH_SU_MAC_DINH_30_NGAY);
+                if (mocHetHanDen.isAfter(mocHetHanTu)) {
+                    tapUserId.addAll(lichSuXemRepository.findTaiKhoanCoTuongTacHetHan30Ngay(mocHetHanTu, mocHetHanDen));
                 }
                 List<UUID> danhSachUserId = List.copyOf(tapUserId);
 
@@ -414,9 +424,10 @@ public class JobTinhDiemGoiYNenService implements TrangThaiJobGoiYPort {
                         .collect(Collectors.toMap(ThongTinTinGoiY::tinId, t -> t, (t1, t2) -> t1));
 
                 List<DiemGoiY> tatCaDiemMoi = new ArrayList<>();
+                Map<UUID, Long> daTinhTuDiem = new LinkedHashMap<>();
                 Map<UUID, Long> daTinhTuXem = new LinkedHashMap<>();
 
-                // c. Tính toán điểm trong cửa sổ 30 ngày chỉ cho người dùng có thay đổi và gia hạn lease trong lúc tính
+                // c. Tính toán điểm nền độc lập GPS trong cửa sổ 30 ngày cho người dùng có thay đổi và gia hạn lease trong lúc tính
                 Instant tuThoiDiem30Ngay = mocKetThuc.minus(CUA_SO_LICH_SU_MAC_DINH_30_NGAY);
                 for (UUID userId : danhSachUserId) {
                     if (lostLeaseHeartbeat.get()
@@ -425,10 +436,30 @@ public class JobTinhDiemGoiYNenService implements TrangThaiJobGoiYPort {
                         return new KetQuaChayJob(false, 0, 0, "Mất quyền giữ lease trong quá trình tính điểm", soLanThuDaThucHien, false);
                     }
                     List<LichSuXem> lichSu30Ngay = lichSuXemRepository.findByTaiKhoanIdTrongKhoang(userId, tuThoiDiem30Ngay, mocKetThuc);
+                    List<UUID> tinYeuThichIds = diemGoiYRepository.findTinYeuThichByTaiKhoanId(userId);
+                    List<LichSuXem> lichSuHopNhat = new ArrayList<>(lichSu30Ngay);
+                    for (UUID favTinId : tinYeuThichIds) {
+                        if (favTinId != null) {
+                            lichSuHopNhat.add(LichSuXem.taoMoi(userId, favTinId, mocKetThuc));
+                        }
+                    }
                     if (lostLeaseHeartbeat.get()) {
                         log.warn("Tiến trình {} mất quyền giữ lease trong quá trình đọc lịch sử", instanceId);
                         return new KetQuaChayJob(false, 0, 0, "Mất quyền giữ lease trong quá trình tính điểm", soLanThuDaThucHien, false);
                     }
+                    Map<UUID, ThongTinTinGoiY> mapTinLichSu = new HashMap<>(mapTin);
+                    Set<UUID> thieuTinIds = new HashSet<>();
+                    for (LichSuXem ls : lichSuHopNhat) {
+                        if (ls.tinId() != null && !mapTinLichSu.containsKey(ls.tinId())) {
+                            thieuTinIds.add(ls.tinId());
+                        }
+                    }
+                    if (!thieuTinIds.isEmpty()) {
+                        mapTinLichSu.putAll(kiemTraTinPort.layThongTinTinTheoIds(thieuTinIds));
+                    }
+                    ThuatToanTinhDiemGoiY.DiemNhomSoThich hoSoNhom =
+                            thuatToanTinhDiem.tinhDiemNhomSoThich(lichSuHopNhat, mapTinLichSu, mocKetThuc);
+
                     int daTinhTin = 0;
                     for (ThongTinTinGoiY tin : danhSachTin) {
                         if (lostLeaseHeartbeat.get()
@@ -437,30 +468,37 @@ public class JobTinhDiemGoiYNenService implements TrangThaiJobGoiYPort {
                             log.warn("Tiến trình {} mất quyền giữ lease trong quá trình tính điểm", instanceId);
                             return new KetQuaChayJob(false, 0, 0, "Mất quyền giữ lease trong quá trình tính điểm", soLanThuDaThucHien, false);
                         }
-                        BigDecimal diem = thuatToanTinhDiem.tinhDiemTongHop(
+                        BigDecimal diem = thuatToanTinhDiem.tinhDiemNenDocLapViTri(
                                 tin,
-                                ViTriToaDo.TOA_DO_MAC_DINH_TPHCM,
-                                lichSu30Ngay,
-                                mapTin,
+                                hoSoNhom,
                                 mocKetThuc
                         );
                         tatCaDiemMoi.add(new DiemGoiY(userId, tin.tinId(), diem, mocKetThuc));
                         daTinhTin++;
                     }
+                    Long verDiem = taiKhoanCanTinhTuDiem.get(userId);
+                    if (verDiem != null) {
+                        daTinhTuDiem.put(userId, verDiem);
+                    }
                     Long version = taiKhoanCanTinhTuXem.get(userId);
                     if (version != null && !lichSuXemRepository.coTuongTacSau(userId, mocKetThuc)) {
-                        // Chỉ xóa dấu khi không có tương tác nào của user nằm sau mocKetThuc
                         daTinhTuXem.put(userId, version);
                     }
                 }
 
-                // d. Xác minh lease token trong cùng giao dịch ghi điểm, xác nhận hàng đợi và cập nhật checkpoint
+                // d. Xác minh lease token trong cùng giao dịch ghi điểm, xóa điểm lỗi thời, xác nhận hàng đợi và cập nhật checkpoint
                 boolean ghiThanhCong = jobLeaseRepository.executeWithValidLease(
                         TEN_JOB,
                         tokenForRun,
                         clock.instant(),
                         () -> {
+                            for (UUID userId : danhSachUserId) {
+                                diemGoiYRepository.deleteByTaiKhoanId(userId);
+                            }
                             diemGoiYRepository.saveAll(tatCaDiemMoi);
+                            if (!daTinhTuDiem.isEmpty()) {
+                                diemGoiYRepository.xacNhanDaTinhLai(daTinhTuDiem);
+                            }
                             if (!daTinhTuXem.isEmpty()) {
                                 lichSuXemRepository.xacNhanDaTinhDiem(daTinhTuXem);
                             }
