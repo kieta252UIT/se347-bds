@@ -41,7 +41,7 @@ public class PostgreSqlDiemGoiYRepository implements DiemGoiYRepository {
         String sql = """
                 SELECT tai_khoan_id, tin_id, diem, cap_nhat_luc, phien_ban_cong_thuc
                 FROM se214.diem_goi_y
-                WHERE tai_khoan_id = ? AND phien_ban_cong_thuc >= 2
+                WHERE tai_khoan_id = ?
                 ORDER BY diem DESC
                 """;
         return jdbcTemplate.query(sql, ROW_MAPPER, taiKhoanId);

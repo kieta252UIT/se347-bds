@@ -139,27 +139,11 @@ public class JobTinhDiemGoiYNenService {
                 tapUserCanTinh.addAll(lichSuXemRepository.findTaiKhoanCoTuongTacTrongKhoang(tuThoiDiemQuet, now));
                 tapUserCanTinh.addAll(diemGoiYRepository.findTaiKhoanCanTinhLaiTrongKhoang(tuThoiDiemQuet, now));
             }
-            // Đưa vào tập tính lại các tài khoản có tương tác vừa rời khỏi cửa sổ 30 ngày
+            // Đưa vào tập tính lại các tài khoản có tương tác vừa rời khỏi cửa sổ 30 ngày trong khoảng checkpoint
             Instant mocHetHanTu = tuThoiDiemQuet.minus(CUA_SO_LICH_SU_MAC_DINH_30_NGAY);
             Instant mocHetHanDen = now.minus(CUA_SO_LICH_SU_MAC_DINH_30_NGAY);
             if (mocHetHanDen.isAfter(mocHetHanTu)) {
                 tapUserCanTinh.addAll(lichSuXemRepository.findTaiKhoanCoTuongTacHetHan30Ngay(mocHetHanTu, mocHetHanDen));
-            }
-            // Khi có checkpoint sẵn (nâng cấp từ bản trước), đưa thêm tài khoản có điểm cũ tính trước thời điểm hết hạn của lịch sử >30 ngày
-            if (mocXuLyCuOpt.isPresent()) {
-                Map<UUID, Instant> maxExpiredByUser = lichSuXemRepository.findMaxThoiDiemXemTruoc(mocHetHanDen);
-                for (Map.Entry<UUID, Instant> entry : maxExpiredByUser.entrySet()) {
-                    UUID userId = entry.getKey();
-                    if (tapUserCanTinh.contains(userId)) {
-                        continue;
-                    }
-                    Instant latestExpiry = entry.getValue().plus(CUA_SO_LICH_SU_MAC_DINH_30_NGAY);
-                    List<DiemGoiY> existingScores = diemGoiYRepository.findByTaiKhoanId(userId);
-                    if (!existingScores.isEmpty() && existingScores.stream()
-                            .anyMatch(d -> d.capNhatLuc() != null && d.capNhatLuc().isBefore(latestExpiry))) {
-                        tapUserCanTinh.add(userId);
-                    }
-                }
             }
             List<UUID> danhSachUserId = List.copyOf(tapUserCanTinh);
 

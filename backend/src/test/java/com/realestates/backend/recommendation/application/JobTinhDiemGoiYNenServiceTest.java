@@ -386,17 +386,19 @@ class JobTinhDiemGoiYNenServiceTest {
                 ViTriToaDo.TOA_DO_MAC_DINH_TPHCM, now.minus(40, ChronoUnit.DAYS), null, "da_duyet", "hoat_dong", false
         ));
 
-        // Lượt xem cách đây 31 ngày, điểm cũ 99 lưu từ 2 ngày trước, hàng đợi trống và checkpoint từ 1 phút trước
+        // Lượt xem cách đây 31 ngày, điểm cũ 99 lưu từ 2 ngày trước, V11 đưa vào hàng đợi và có checkpoint từ 1 phút trước
         lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), userId, tinCanHo, now.minus(31, ChronoUnit.DAYS)));
         lichSuXemRepository.xacNhanDaTinhDiem(java.util.Map.of(userId, 1L));
         diemGoiYRepository.save(new DiemGoiY(userId, tinCanHo, new BigDecimal("99.00"), now.minus(2, ChronoUnit.DAYS)));
+        diemGoiYRepository.danhDauCanTinhLai(userId, now.minusSeconds(60));
         String token = leaseRepository.acquireLeaseToken(
                 JobTinhDiemGoiYNenService.TEN_JOB, "old-worker", Duration.ofMinutes(2), now.minusSeconds(120)).orElseThrow();
         leaseRepository.updateLastProcessedAtWithToken(JobTinhDiemGoiYNenService.TEN_JOB, token, now.minusSeconds(60));
         leaseRepository.releaseLeaseWithToken(JobTinhDiemGoiYNenService.TEN_JOB, token, now.minusSeconds(60));
 
+        var spyLichSu = org.mockito.Mockito.spy(lichSuXemRepository);
         JobTinhDiemGoiYNenService jobService = new JobTinhDiemGoiYNenService(
-                leaseRepository, lichSuXemRepository, diemGoiYRepository, kiemTraTinAdapter,
+                leaseRepository, spyLichSu, diemGoiYRepository, kiemTraTinAdapter,
                 thuatToanTinhDiem, fixedClock, "worker-upgrade"
         );
         var res = jobService.chayJobTinhDiemNen(Duration.ofMinutes(5));
@@ -404,7 +406,13 @@ class JobTinhDiemGoiYNenServiceTest {
         assertEquals(1, res.soUserDaTinh());
         BigDecimal diemMoi = diemGoiYRepository.findByTaiKhoanIdAndTinId(userId, tinCanHo).orElseThrow().diem();
         assertTrue(diemMoi.compareTo(new BigDecimal("99.00")) < 0,
-                "Điểm cũ 99 phải được tính lại khi lịch sử đã hết hạn 31 ngày trước checkpoint");
+                "Điểm cũ 99 phải được tính lại khi nâng cấp V11 đưa tài khoản vào hàng đợi");
+        org.mockito.Mockito.verify(spyLichSu, org.mockito.Mockito.never()).findMaxThoiDiemXemTruoc(org.mockito.Mockito.any());
+
+        // Lượt chạy sau với hàng đợi trống không quét lại toàn bộ lịch sử > 30 ngày
+        var res2 = jobService.chayJobTinhDiemNen(Duration.ofMinutes(5));
+        assertTrue(res2.thanhCong());
+        assertEquals(0, res2.soUserDaTinh());
     }
 
     @Test

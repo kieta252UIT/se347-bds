@@ -627,6 +627,78 @@ class FlywayMigrationTests {
     }
 
     @Test
+    void upgradeFromV10ToV11WithVersion2ScoreAndExistingCheckpointEnqueuesAndRecomputesOnce() throws Exception {
+        db.resetSchema();
+        copyMigration("V1__khoi_tao_schema_sprint_1.sql");
+        copyMigration("V2__thiet_ke_goi_y_va_job_lease.sql");
+        copyMigration("V3__bao_cao_vi_pham_yeu_cau_khoa_va_quan_tri.sql");
+        copyMigration("V4__vi_dien_tu_so_giao_dich_va_lan_mua_goi.sql");
+        copyMigration("V5__them_fencing_token_cho_job_lease.sql");
+        copyMigration("V6__them_last_processed_at_cho_job_lease.sql");
+        copyMigration("V7__them_trang_thai_can_tinh_goi_y.sql");
+        copyMigration("V8__them_phien_ban_cong_thuc_diem_goi_y.sql");
+        copyMigration("V9__them_ngay_xem_lich_su_xem.sql");
+        copyMigration("V10__bo_sung_rang_buoc_phien_ban_cong_thuc_diem_goi_y.sql");
+        String location = "filesystem:" + temporaryMigrations.toAbsolutePath().toString().replace('\\', '/');
+        assertThat(db.flyway(location).migrate().migrationsExecuted).isEqualTo(10);
+
+        UUID userId = createAccount();
+        Listing listing = createListing(userId);
+        execute("UPDATE se214.tin_bat_dong_san SET trang_thai='da_duyet', phien_ban_da_duyet_id='"
+                + listing.version() + "' WHERE id='" + listing.id() + "'");
+        execute("INSERT INTO se214.lich_su_xem(id, tai_khoan_id, tin_id, thoi_diem_xem, ngay_xem) VALUES ('"
+                + UUID.randomUUID() + "','" + userId + "','" + listing.id()
+                + "', CURRENT_TIMESTAMP - interval '31 days', (CURRENT_DATE - 31))");
+        execute("INSERT INTO se214.diem_goi_y(tai_khoan_id, tin_id, diem, cap_nhat_luc, phien_ban_cong_thuc) VALUES ('"
+                + userId + "','" + listing.id() + "', 99.00, CURRENT_TIMESTAMP - interval '2 days', 2)");
+        execute("INSERT INTO se214.job_lease(job_name, instance_id, lease_until, last_processed_at) "
+                + "VALUES ('JOB_TINH_DIEM_GOI_Y', 'worker-v10', CURRENT_TIMESTAMP - interval '1 minute', "
+                + "CURRENT_TIMESTAMP - interval '1 minute')");
+        assertThat(count("SELECT count(*) FROM se214.goi_y_tai_khoan_can_tinh WHERE tai_khoan_id='"
+                + userId + "'")).isZero();
+
+        // Nâng cấp riêng từ V10 lên V11: phải đưa tài khoản có điểm v2 cũ vào hàng đợi một lần
+        copyMigration("V11__dua_tai_khoan_co_diem_cu_vao_hang_doi.sql");
+        assertThat(db.flyway(location).migrate().migrationsExecuted).isEqualTo(1);
+        assertThat(db.flyway(location).validateWithResult().validationSuccessful).isTrue();
+        assertThat(count("SELECT count(*) FROM se214.goi_y_tai_khoan_can_tinh WHERE tai_khoan_id='"
+                + userId + "'")).isEqualTo(1);
+
+        Instant now = Instant.now();
+        try (var connection = db.connect()) {
+            JdbcTemplate upgradeJdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+            var jobService = new JobTinhDiemGoiYNenService(
+                    new PostgreSqlJobLeaseRepository(upgradeJdbc),
+                    new PostgreSqlLichSuXemRepository(upgradeJdbc),
+                    new PostgreSqlDiemGoiYRepository(upgradeJdbc),
+                    new PostgreSqlKiemTraTinChoGoiYAdapter(upgradeJdbc),
+                    new ThuatToanTinhDiemGoiY(),
+                    Clock.fixed(now, ZoneOffset.UTC),
+                    "upgrade-v11-worker"
+            );
+            var res = jobService.chayJobTinhDiemNen(Duration.ofMinutes(5));
+            assertThat(res.thanhCong()).isTrue();
+            assertThat(res.soUserDaTinh()).isEqualTo(1);
+
+            var res2 = new JobTinhDiemGoiYNenService(
+                    new PostgreSqlJobLeaseRepository(upgradeJdbc),
+                    new PostgreSqlLichSuXemRepository(upgradeJdbc),
+                    new PostgreSqlDiemGoiYRepository(upgradeJdbc),
+                    new PostgreSqlKiemTraTinChoGoiYAdapter(upgradeJdbc),
+                    new ThuatToanTinhDiemGoiY(),
+                    Clock.fixed(now.plusSeconds(60), ZoneOffset.UTC),
+                    "upgrade-v11-worker-2"
+            ).chayJobTinhDiemNen(Duration.ofMinutes(5));
+            assertThat(res2.thanhCong()).isTrue();
+            assertThat(res2.soUserDaTinh()).isZero();
+        }
+        assertThat(count("SELECT count(*) FROM se214.diem_goi_y WHERE tai_khoan_id='" + userId
+                + "' AND tin_id='" + listing.id() + "' AND phien_ban_cong_thuc=2 AND diem < 99.00")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM se214.goi_y_tai_khoan_can_tinh WHERE tai_khoan_id='"
+                + userId + "'")).isZero();
+    }
+
+    @Test
     void v3OutOfOrderUpgradeAfterV4PreservesExistingWalletAndBoostPurchaseData() throws Exception {
         db.resetSchema();
         copyMigration("V1__khoi_tao_schema_sprint_1.sql");
