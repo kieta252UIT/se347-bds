@@ -15,8 +15,8 @@ import com.realestates.backend.recommendation.domain.TieuChiGoiY;
 import com.realestates.backend.recommendation.dto.GoiYQueryRequest;
 import com.realestates.backend.recommendation.dto.GoiYResponse;
 import com.realestates.backend.recommendation.dto.TinGoiYItemDto;
+import com.realestates.backend.recommendation.infrastructure.InMemoryJobLeaseRepository;
 import com.realestates.backend.recommendation.infrastructure.PostgreSqlDiemGoiYRepository;
-import com.realestates.backend.recommendation.infrastructure.PostgreSqlJobLeaseRepository;
 import com.realestates.backend.recommendation.infrastructure.PostgreSqlKiemTraTinChoGoiYAdapter;
 import com.realestates.backend.recommendation.infrastructure.KiemTraTinChoGoiYPort.ThongTinTinGoiY;
 import java.math.BigDecimal;
@@ -25,6 +25,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 import java.util.Random;
 import java.util.UUID;
@@ -43,7 +44,6 @@ class PostgreSqlGoiYAdapterTests {
     @Autowired JdbcTemplate jdbc;
     @Autowired PostgreSqlKiemTraTinChoGoiYAdapter adapter;
     @Autowired PostgreSqlDiemGoiYRepository diemGoiYRepository;
-    @Autowired PostgreSqlJobLeaseRepository jobLeaseRepository;
 
     @Test
     @Transactional
@@ -150,7 +150,7 @@ class PostgreSqlGoiYAdapterTests {
                 INSERT INTO se214.tin_bat_dong_san
                     (id, chu_id, trang_thai, ngay_dang, phien_ban_hien_tai_id, phien_ban_da_duyet_id)
                 VALUES (?, ?, 'da_duyet', ?, ?, ?)
-                """, nearId, owner, Timestamp.from(now.minusSeconds(120)), nearVer, nearVer);
+                """, nearId, owner, Timestamp.from(now.minus(31, ChronoUnit.DAYS)), nearVer, nearVer);
         jdbc.update("""
                 INSERT INTO se214.phien_ban_tin
                     (id,tin_id,so_phien_ban,tieu_de,mo_ta,loai_giao_dich,loai_bds,gia_goc,don_vi_gia,
@@ -179,10 +179,12 @@ class PostgreSqlGoiYAdapterTests {
         diemGoiYRepository.save(new DiemGoiY(userId, nearId, new BigDecimal("10.00"), now, DiemGoiY.PHIEN_BAN_CONG_THUC_CU));
         diemGoiYRepository.save(new DiemGoiY(userId, farId, new BigDecimal("95.00"), now, DiemGoiY.PHIEN_BAN_CONG_THUC_DOC_LAP_GPS));
 
-        String token = jobLeaseRepository.acquireLeaseToken(
+        // Khởi tạo checkpoint riêng cho ca test để tránh tranh lease với job nền
+        InMemoryJobLeaseRepository testLeaseRepo = new InMemoryJobLeaseRepository();
+        String token = testLeaseRepo.acquireLeaseToken(
                 JobTinhDiemGoiYNenService.TEN_JOB, "test-pg-v1v2", Duration.ofMinutes(2), now).orElseThrow();
-        jobLeaseRepository.updateLastProcessedAtWithToken(JobTinhDiemGoiYNenService.TEN_JOB, token, now);
-        jobLeaseRepository.releaseLeaseWithToken(JobTinhDiemGoiYNenService.TEN_JOB, token, now);
+        testLeaseRepo.updateLastProcessedAtWithToken(JobTinhDiemGoiYNenService.TEN_JOB, token, now);
+        testLeaseRepo.releaseLeaseWithToken(JobTinhDiemGoiYNenService.TEN_JOB, token, now);
 
         CurrentPermissionAndCsrfService permissionService = Mockito.mock(CurrentPermissionAndCsrfService.class);
         PrincipalPhienHienTai principal = new PrincipalPhienHienTai(
@@ -195,7 +197,7 @@ class PostgreSqlGoiYAdapterTests {
                 permissionService,
                 adapter,
                 diemGoiYRepository,
-                jobLeaseRepository,
+                testLeaseRepo,
                 new ThuatToanTinhDiemGoiY(),
                 Clock.fixed(now, ZoneOffset.UTC),
                 new Random(1)
