@@ -190,10 +190,13 @@ public class GoiYApplicationService {
                             BigDecimal khoangCach = tin.toaDo() != null
                                     ? tin.toaDo().tinhKhoangCachKm(toaDoApDung)
                                     : BigDecimal.valueOf(9999);
-                            BigDecimal diem = mapDiemNen.getOrDefault(
-                                    tin.tinId(),
-                                    thuatToanTinhDiem.tinhDiemNguoiMoiHoacKhach(tin, toaDoApDung, now)
-                            );
+                            BigDecimal diemNen = mapDiemNen.get(tin.tinId());
+                            BigDecimal diem = diemNen == null
+                                    ? thuatToanTinhDiem.tinhDiemNguoiMoiHoacKhach(tin, toaDoApDung, now)
+                                    : diemNen.multiply(new BigDecimal("0.70"))
+                                            .add(thuatToanTinhDiem.tinhDiemViTri(tin.toaDo(), toaDoApDung)
+                                                    .multiply(new BigDecimal("0.30")))
+                                            .setScale(4, java.math.RoundingMode.HALF_UP);
                             return toDto(tin, khoangCach, diem, false);
                         })
                         .filter(Objects::nonNull)
@@ -293,8 +296,9 @@ public class GoiYApplicationService {
                 Optional<Instant> failure = jobLeaseRepository.findLastFailedAt(jobName);
                 boolean jobFailedAfterLastSuccess = failure.isPresent()
                         && (checkpoint.isEmpty() || failure.get().isAfter(checkpoint.get()));
-                boolean staleCheckpoint = checkpoint.isPresent()
-                        && checkpoint.get().isBefore(clock.instant().minus(Duration.ofMinutes(10)));
+                boolean staleCheckpoint = checkpoint
+                        .filter(value -> !value.isBefore(clock.instant().minus(Duration.ofMinutes(10))))
+                        .isEmpty();
                 if (jobFailedAfterLastSuccess || staleCheckpoint || jobLeaseRepository.isFallbackActive(jobName)) {
                     return Collections.emptyMap();
                 }

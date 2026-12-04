@@ -60,6 +60,60 @@ class PostgreSqlGoiYAdapterTests {
         assertThat(result.stream().map(ThongTinTinGoiY::tinId).toList()).containsExactly(expected);
     }
 
+    @Test
+    @Transactional
+    void exactBoundaryPriceFilterMatchesJavaPriceConverterForVndM2NgayNaturalAndSponsored() {
+        Instant now = Instant.parse("2026-11-24T10:00:00Z");
+        UUID owner = account("price-owner");
+        UUID reviewer = account("price-reviewer");
+        String khuVuc = "GOIY-PRICE-" + UUID.randomUUID();
+
+        // Giá gốc 1000.0002, diện tích 100, đơn vị vnd_m2_ngay -> Java PriceConverter cho 3000001.00
+        UUID naturalId = UUID.randomUUID();
+        UUID naturalVer = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO se214.tin_bat_dong_san
+                    (id, chu_id, trang_thai, ngay_dang, phien_ban_hien_tai_id, phien_ban_da_duyet_id)
+                VALUES (?, ?, 'da_duyet', ?, ?, ?)
+                """, naturalId, owner, Timestamp.from(now), naturalVer, naturalVer);
+        jdbc.update("""
+                INSERT INTO se214.phien_ban_tin
+                    (id,tin_id,so_phien_ban,tieu_de,mo_ta,loai_giao_dich,loai_bds,gia_goc,don_vi_gia,
+                     dien_tich_m2,dia_chi,khu_vuc,vi_do,kinh_do,ket_qua_so_bo,ket_qua_kiem_duyet,
+                     nguoi_duyet_id,thoi_diem_quyet_dinh)
+                VALUES (?, ?, 1, 'Tin tự nhiên cận giá', 'Mô tả', 'thue', 'can_ho', 1000.0002, 'vnd_m2_ngay',
+                        100, 'Địa chỉ', ?, 10.7, 106.7, 'hop_le', 'da_duyet', ?, ?)
+                """, naturalVer, naturalId, khuVuc, reviewer, Timestamp.from(now));
+
+        UUID sponsoredId = UUID.randomUUID();
+        UUID sponsoredVer = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO se214.tin_bat_dong_san
+                    (id, chu_id, trang_thai, ngay_dang, phien_ban_hien_tai_id, phien_ban_da_duyet_id)
+                VALUES (?, ?, 'da_duyet', ?, ?, ?)
+                """, sponsoredId, owner, Timestamp.from(now), sponsoredVer, sponsoredVer);
+        jdbc.update("""
+                INSERT INTO se214.phien_ban_tin
+                    (id,tin_id,so_phien_ban,tieu_de,mo_ta,loai_giao_dich,loai_bds,gia_goc,don_vi_gia,
+                     dien_tich_m2,dia_chi,khu_vuc,vi_do,kinh_do,ket_qua_so_bo,ket_qua_kiem_duyet,
+                     nguoi_duyet_id,thoi_diem_quyet_dinh)
+                VALUES (?, ?, 1, 'Tin tài trợ cận giá', 'Mô tả', 'thue', 'can_ho', 1000.0002, 'vnd_m2_ngay',
+                        100, 'Địa chỉ', ?, 10.7, 106.7, 'hop_le', 'da_duyet', ?, ?)
+                """, sponsoredVer, sponsoredId, khuVuc, reviewer, Timestamp.from(now));
+        jdbc.update("""
+                INSERT INTO se214.goi_day_tin (id, tin_id, trang_thai, thoi_luong_con_lai, het_han_luc)
+                VALUES (?, ?, 'dang_hoat_dong', interval '7 days', ?)
+                """, UUID.randomUUID(), sponsoredId, Timestamp.from(now.plusSeconds(3600)));
+
+        TieuChiGoiY tieuChi = new TieuChiGoiY(
+                null, null, new BigDecimal("3000001"), new BigDecimal("3000001"), khuVuc);
+
+        assertThat(adapter.layDanhSachTinCongKhaiHopLe(tieuChi, now).stream()
+                .map(ThongTinTinGoiY::tinId).toList()).containsExactly(naturalId);
+        assertThat(adapter.layDanhSachTinTaiTroHopLe(tieuChi, now).stream()
+                .map(ThongTinTinGoiY::tinId).toList()).containsExactly(sponsoredId);
+    }
+
     private UUID account(String prefix) {
         UUID id = UUID.randomUUID();
         jdbc.update("""

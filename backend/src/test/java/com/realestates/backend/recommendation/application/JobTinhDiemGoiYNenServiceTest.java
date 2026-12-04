@@ -338,4 +338,44 @@ class JobTinhDiemGoiYNenServiceTest {
         assertFalse(diemGoiYRepository.findByTaiKhoanId(userId).isEmpty(),
                 "Tương tác ở giây thứ 10 không được bị bỏ sót dù nhịp 2 chạy sau 5 phút 20 giây");
     }
+
+    @Test
+    @DisplayName("Review 1: Có checkpoint sẵn và tương tác đã hết hạn 31 ngày trước khi nâng cấp vẫn phải tính lại điểm cũ 99")
+    void testNangCapCoCheckpointSanVaTuongTacHetHanTruocCheckpoint_VanTinhLaiDiem() {
+        UUID userId = UUID.randomUUID();
+        UUID tinCanHo = UUID.randomUUID();
+        UUID tinDatNen = UUID.randomUUID();
+        kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(
+                tinCanHo, UUID.randomUUID(), "Căn hộ Q1", "Mô tả", "ban", "can_ho",
+                new BigDecimal("2000000000"), "vnd_tong", new BigDecimal("2000000000"),
+                BigDecimal.ZERO, new BigDecimal("50"), "Địa chỉ", "Quan 1",
+                ViTriToaDo.TOA_DO_MAC_DINH_TPHCM, now.minus(40, ChronoUnit.DAYS), null, "da_duyet", "hoat_dong", false
+        ));
+        kiemTraTinAdapter.mockThemTin(new ThongTinTinGoiY(
+                tinDatNen, UUID.randomUUID(), "Đất nền Q9", "Mô tả", "ban", "dat_nen",
+                new BigDecimal("2000000000"), "vnd_tong", new BigDecimal("2000000000"),
+                BigDecimal.ZERO, new BigDecimal("50"), "Địa chỉ", "Thu Duc",
+                ViTriToaDo.TOA_DO_MAC_DINH_TPHCM, now.minus(40, ChronoUnit.DAYS), null, "da_duyet", "hoat_dong", false
+        ));
+
+        // Lượt xem cách đây 31 ngày, điểm cũ 99 lưu từ 2 ngày trước, hàng đợi trống và checkpoint từ 1 phút trước
+        lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), userId, tinCanHo, now.minus(31, ChronoUnit.DAYS)));
+        lichSuXemRepository.xacNhanDaTinhDiem(java.util.Map.of(userId, 1L));
+        diemGoiYRepository.save(new DiemGoiY(userId, tinCanHo, new BigDecimal("99.00"), now.minus(2, ChronoUnit.DAYS)));
+        String token = leaseRepository.acquireLeaseToken(
+                JobTinhDiemGoiYNenService.TEN_JOB, "old-worker", Duration.ofMinutes(2), now.minusSeconds(120)).orElseThrow();
+        leaseRepository.updateLastProcessedAtWithToken(JobTinhDiemGoiYNenService.TEN_JOB, token, now.minusSeconds(60));
+        leaseRepository.releaseLeaseWithToken(JobTinhDiemGoiYNenService.TEN_JOB, token, now.minusSeconds(60));
+
+        JobTinhDiemGoiYNenService jobService = new JobTinhDiemGoiYNenService(
+                leaseRepository, lichSuXemRepository, diemGoiYRepository, kiemTraTinAdapter,
+                thuatToanTinhDiem, fixedClock, "worker-upgrade"
+        );
+        var res = jobService.chayJobTinhDiemNen(Duration.ofMinutes(5));
+        assertTrue(res.thanhCong());
+        assertEquals(1, res.soUserDaTinh());
+        BigDecimal diemMoi = diemGoiYRepository.findByTaiKhoanIdAndTinId(userId, tinCanHo).orElseThrow().diem();
+        assertTrue(diemMoi.compareTo(new BigDecimal("99.00")) < 0,
+                "Điểm cũ 99 phải được tính lại khi lịch sử đã hết hạn 31 ngày trước checkpoint");
+    }
 }

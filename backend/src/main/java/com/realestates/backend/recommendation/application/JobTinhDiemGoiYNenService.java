@@ -142,6 +142,22 @@ public class JobTinhDiemGoiYNenService {
             if (mocHetHanDen.isAfter(mocHetHanTu)) {
                 tapUserId.addAll(lichSuXemRepository.findTaiKhoanCoTuongTacHetHan30Ngay(mocHetHanTu, mocHetHanDen));
             }
+            // Khi có checkpoint sẵn (nâng cấp từ bản trước), đưa thêm tài khoản có điểm cũ tính trước thời điểm hết hạn của lịch sử >30 ngày
+            if (mocXuLyCuOpt.isPresent()) {
+                Map<UUID, Instant> maxExpiredByUser = lichSuXemRepository.findMaxThoiDiemXemTruoc(mocHetHanDen);
+                for (Map.Entry<UUID, Instant> entry : maxExpiredByUser.entrySet()) {
+                    UUID userId = entry.getKey();
+                    if (tapUserId.contains(userId)) {
+                        continue;
+                    }
+                    Instant latestExpiry = entry.getValue().plus(CUA_SO_LICH_SU_MAC_DINH_30_NGAY);
+                    List<DiemGoiY> existingScores = diemGoiYRepository.findByTaiKhoanId(userId);
+                    if (!existingScores.isEmpty() && existingScores.stream()
+                            .anyMatch(d -> d.capNhatLuc() != null && d.capNhatLuc().isBefore(latestExpiry))) {
+                        tapUserId.add(userId);
+                    }
+                }
+            }
             List<UUID> danhSachUserId = List.copyOf(tapUserId);
 
             if (danhSachUserId.isEmpty()) {
@@ -193,9 +209,8 @@ public class JobTinhDiemGoiYNenService {
                         thuatToanTinhDiem.tinhDiemNhomSoThich(lichSu30Ngay, mapTinLichSu, now);
 
                 for (ThongTinTinGoiY tin : danhSachTin) {
-                    BigDecimal diem = thuatToanTinhDiem.tinhDiemTongHop(
+                    BigDecimal diem = thuatToanTinhDiem.tinhDiemNenDocLapViTri(
                             tin,
-                            ViTriToaDo.TOA_DO_MAC_DINH_TPHCM,
                             hoSoNhom,
                             now
                     );

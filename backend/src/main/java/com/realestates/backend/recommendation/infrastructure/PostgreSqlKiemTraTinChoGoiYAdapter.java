@@ -261,11 +261,11 @@ public class PostgreSqlKiemTraTinChoGoiYAdapter implements KiemTraTinChoGoiYPort
 
         String giaTongSql = """
                 ROUND(CASE pb.don_vi_gia
-                    WHEN 'vnd_m2' THEN pb.gia_goc * pb.dien_tich_m2
-                    WHEN 'vnd_ngay' THEN pb.gia_goc * 30
-                    WHEN 'vnd_nam' THEN pb.gia_goc / 12
-                    WHEN 'vnd_m2_ngay' THEN pb.gia_goc * pb.dien_tich_m2 * 30
-                    WHEN 'vnd_m2_thang' THEN pb.gia_goc * pb.dien_tich_m2
+                    WHEN 'vnd_m2' THEN ROUND(pb.gia_goc * pb.dien_tich_m2, 2)
+                    WHEN 'vnd_ngay' THEN ROUND(pb.gia_goc * 30, 2)
+                    WHEN 'vnd_nam' THEN ROUND(pb.gia_goc / 12, 2)
+                    WHEN 'vnd_m2_ngay' THEN ROUND(ROUND(pb.gia_goc * 30, 2) * pb.dien_tich_m2, 2)
+                    WHEN 'vnd_m2_thang' THEN ROUND(pb.gia_goc * pb.dien_tich_m2, 2)
                     ELSE pb.gia_goc
                 END, 2)""";
         if (tieuChi.giaMinVnd() != null) {

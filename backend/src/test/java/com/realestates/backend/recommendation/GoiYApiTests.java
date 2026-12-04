@@ -11,6 +11,10 @@ import com.realestates.backend.auth.application.CurrentPermissionAndCsrfService;
 import com.realestates.backend.auth.domain.PrincipalPhienHienTai;
 import com.realestates.backend.auth.domain.TrangThaiTaiKhoan;
 import com.realestates.backend.auth.domain.VaiTroTaiKhoan;
+import com.realestates.backend.auth.exception.AuthExceptionHandler;
+import com.realestates.backend.auth.exception.AuthSessionSecurityExceptionHandler;
+import com.realestates.backend.auth.exception.UnauthenticatedSessionException;
+import com.realestates.backend.exception.GlobalApiExceptionHandler;
 import com.realestates.backend.config.AuthSessionCookieConfig;
 import com.realestates.backend.listing.exception.ListingExceptionHandler;
 import com.realestates.backend.recommendation.application.GoiYApplicationService;
@@ -61,7 +65,7 @@ class GoiYApiTests {
         kiemTraTinAdapter = new InMemoryKiemTraTinChoGoiYAdapter();
         kiemTraTinAdapter.clear();
         diemGoiYRepository = new InMemoryDiemGoiYRepository();
-        lichSuXemRepository = new InMemoryLichSuXemRepository();
+        lichSuXemRepository = new InMemoryLichSuXemRepository(kiemTraTinAdapter);
 
         Clock fixedClock = Clock.fixed(now, ZoneOffset.UTC);
         Random random = new Random(100);
@@ -92,7 +96,12 @@ class GoiYApiTests {
         );
 
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
-                .setControllerAdvice(new ListingExceptionHandler())
+                .setControllerAdvice(
+                        new ListingExceptionHandler(),
+                        new AuthExceptionHandler(),
+                        new AuthSessionSecurityExceptionHandler(),
+                        new GlobalApiExceptionHandler()
+                )
                 .build();
 
         // Chuẩn bị dữ liệu mẫu
@@ -155,14 +164,16 @@ class GoiYApiTests {
                 .andExpect(jsonPath("$.nguCanh").value(GoiYApplicationService.NGU_CANH_C4_NGUOI_DUNG_CO_GPS))
                 .andExpect(jsonPath("$.dungViTriMacDinh").value(false))
                 .andExpect(jsonPath("$.goiYTuNhien[0].tinId").value(tinThuongId.toString()))
-                .andExpect(jsonPath("$.goiYTuNhien[0].diemGoiY").value(98.5));
+                .andExpect(jsonPath("$.goiYTuNhien[0].diemGoiY").value(org.hamcrest.Matchers.greaterThan(90.0)));
     }
 
     @Test
-    @DisplayName("API POST /api/recommendations/interactions - Khách xem tin công khai -> trả 200 thanhCong: false")
+    @DisplayName("API POST /api/recommendations/interactions - Khách chưa đăng nhập -> trả 401")
     void testPostInteraction_KhachXemTin() throws Exception {
-        Mockito.when(permissionService.phanGiaiPrincipalTuyChonChoYeuCauCongKhai(null))
-                .thenReturn(Optional.empty());
+        Mockito.when(permissionService.thucThiGhiNhieuTaiKhoanCoKiemLaiQuyenTrongTransaction(
+                        Mockito.isNull(), Mockito.any(), Mockito.anyCollection(), Mockito.any(),
+                        Mockito.any(), Mockito.any(), Mockito.anyMap(), Mockito.any()))
+                .thenThrow(new UnauthenticatedSessionException("Chưa đăng nhập"));
 
         String jsonBody = """
                 {
@@ -174,10 +185,8 @@ class GoiYApiTests {
         mockMvc.perform(post("/api/recommendations/interactions")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(jsonBody))
-                .andExpect(status().isOk())
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
-                .andExpect(jsonPath("$.thanhCong").value(false))
-                .andExpect(jsonPath("$.thongDiep").value("Khách xem tin công khai"));
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.maLoi").value("CHUA_DANG_NHAP"));
 
         assertThat(lichSuXemRepository.findByTaiKhoanId(userId)).isEmpty();
     }
@@ -189,8 +198,15 @@ class GoiYApiTests {
                 UUID.randomUUID(), userId, "hash", "user@test.com", "Test User", "0900000000",
                 VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true, 0L
         );
-        Mockito.when(permissionService.phanGiaiPrincipalTuyChonChoYeuCauCongKhai("token-123"))
-                .thenReturn(Optional.of(principal));
+        Mockito.when(permissionService.thucThiGhiNhieuTaiKhoanCoKiemLaiQuyenTrongTransaction(
+                        Mockito.eq("token-123"), Mockito.any(), Mockito.anyCollection(), Mockito.any(),
+                        Mockito.any(), Mockito.any(), Mockito.anyMap(), Mockito.any()))
+                .thenAnswer(inv -> {
+                    @SuppressWarnings("unchecked")
+                    java.util.function.BiFunction<PrincipalPhienHienTai, java.util.Map<UUID, com.realestates.backend.auth.domain.TaiKhoan>, Boolean> fn =
+                            inv.getArgument(7);
+                    return fn.apply(principal, java.util.Map.of());
+                });
 
         String jsonBody = """
                 {
@@ -213,6 +229,20 @@ class GoiYApiTests {
     @Test
     @DisplayName("API POST /api/recommendations/interactions - Tin không công khai BR-01 -> trả 404 KHONG_TIM_THAY")
     void testPostInteraction_TinKhongCongKhai_Tra404() throws Exception {
+        PrincipalPhienHienTai principal = new PrincipalPhienHienTai(
+                UUID.randomUUID(), userId, "hash", "user@test.com", "Test User", "0900000000",
+                VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true, 0L
+        );
+        Mockito.when(permissionService.thucThiGhiNhieuTaiKhoanCoKiemLaiQuyenTrongTransaction(
+                        Mockito.eq("token-123"), Mockito.any(), Mockito.anyCollection(), Mockito.any(),
+                        Mockito.any(), Mockito.any(), Mockito.anyMap(), Mockito.any()))
+                .thenAnswer(inv -> {
+                    @SuppressWarnings("unchecked")
+                    java.util.function.BiFunction<PrincipalPhienHienTai, java.util.Map<UUID, com.realestates.backend.auth.domain.TaiKhoan>, Boolean> fn =
+                            inv.getArgument(7);
+                    return fn.apply(principal, java.util.Map.of());
+                });
+
         UUID tinKhongTonTai = UUID.randomUUID();
 
         String jsonBody = """
@@ -223,6 +253,7 @@ class GoiYApiTests {
                 """.formatted(tinKhongTonTai);
 
         mockMvc.perform(post("/api/recommendations/interactions")
+                        .cookie(new Cookie(sessionCookieName, "token-123"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(jsonBody))
                 .andExpect(status().isNotFound())

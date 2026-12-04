@@ -1,13 +1,41 @@
 package com.realestates.backend.recommendation.domain;
 
+import com.realestates.backend.auth.domain.TaiKhoan;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface LichSuXemRepository {
 
     void save(LichSuXem lichSu);
+
+    default Optional<UUID> findChuTinId(UUID tinId) {
+        return Optional.empty();
+    }
+
+    default boolean saveIfTinCongKhai(LichSuXem lichSu) {
+        save(lichSu);
+        return true;
+    }
+
+    default boolean saveIfTinCongKhai(LichSuXem lichSu, Map<UUID, TaiKhoan> lockedAccounts) {
+        return saveIfTinCongKhai(lichSu);
+    }
+
+    final class ChuTinChuaDuocKhoaException extends RuntimeException {
+        private final UUID chuTinId;
+
+        public ChuTinChuaDuocKhoaException(UUID chuTinId) {
+            super("Chủ tin chưa được khóa trước khi kiểm tra BR-01");
+            this.chuTinId = chuTinId;
+        }
+
+        public UUID getChuTinId() {
+            return chuTinId;
+        }
+    }
 
     List<LichSuXem> findByTaiKhoanId(UUID taiKhoanId);
 
@@ -27,6 +55,13 @@ public interface LichSuXemRepository {
      */
     default List<UUID> findTaiKhoanCoTuongTacHetHan30Ngay(Instant tuThoiDiemHetHan, Instant denThoiDiemHetHan) {
         return List.of();
+    }
+
+    /**
+     * Tìm thời điểm tương tác muộn nhất trước mốc hết hạn 30 ngày cho các tài khoản có lịch sử cũ.
+     */
+    default Map<UUID, Instant> findMaxThoiDiemXemTruoc(Instant mocHetHan) {
+        return Map.of();
     }
 
     /**

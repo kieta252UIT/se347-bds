@@ -10,6 +10,7 @@ import com.realestates.backend.recommendation.dto.GhiNhanTuongTacRequest;
 import com.realestates.backend.recommendation.infrastructure.KiemTraTinChoGoiYPort;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -53,52 +54,50 @@ public class TuongTacApplicationService {
      */
     public boolean ghiNhanTuongTac(String rawSessionCookie, GhiNhanTuongTacRequest request) {
         Objects.requireNonNull(request, "request không được null");
-        Objects.requireNonNull(request.tinId(), "tinId không được null");
-
-        Instant now = clock.instant();
-
-        // BR-01: Tin đăng phải tồn tại và đang công khai hợp lệ
-        boolean tinHopLe = kiemTraTinPort.kiemTraTinHopLeCongKhai(request.tinId(), now);
-        if (!tinHopLe) {
-            throw new ListingNotFoundException();
-        }
-
-        // Kiểm tra quyền phía server bằng cookie phiên HttpOnly
-        Optional<PrincipalPhienHienTai> principalOpt = permissionAndCsrfService
-                .phanGiaiPrincipalTuyChonChoYeuCauCongKhai(rawSessionCookie);
-
-        if (principalOpt.isEmpty()) {
-            return false; // Khách xem tin công khai, không gắn với tài khoản định danh
-        }
-
-        UUID taiKhoanId = principalOpt.get().getTaiKhoanId();
-        LichSuXem lichSu = LichSuXem.taoMoi(taiKhoanId, request.tinId(), now);
-        lichSuXemRepository.save(lichSu);
-
-        return true;
+        return ghiNhanLuotXem(rawSessionCookie, request.tinId());
     }
 
     /**
-     * Ghi nhận lượt xem qua endpoint POST /api/listings/{listingId}/views với kiểm tra quyền nghiêm ngặt (401/403).
+     * Ghi nhận lượt xem qua endpoint với kiểm tra quyền nghiêm ngặt (401/403)
+     * và khóa chủ tin + tin đăng dưới transaction (BR-01).
      */
     public boolean ghiNhanLuotXem(String rawSessionCookie, UUID tinId) {
         Objects.requireNonNull(tinId, "tinId không được null");
-        return permissionAndCsrfService.thucThiGhiNhieuTaiKhoanCoKiemLaiQuyenTrongTransaction(
-                rawSessionCookie,
-                ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN,
-                java.util.List.<UUID>of(),
-                () -> null,
-                tinId,
-                ignored -> {},
-                java.util.Map.of(),
-                (principal, accounts) -> {
-                    Instant now = clock.instant();
-                    if (!kiemTraTinPort.kiemTraTinHopLeCongKhai(tinId, now)) {
-                        throw new ListingNotFoundException();
-                    }
-                    lichSuXemRepository.save(LichSuXem.taoMoi(principal.getTaiKhoanId(), tinId, now));
-                    return true;
+        List<UUID> taiKhoanLienQuanIds = lichSuXemRepository.findChuTinId(tinId)
+                .map(List::of)
+                .orElseGet(List::of);
+
+        for (boolean daThuLai = false; ; daThuLai = true) {
+            try {
+                return permissionAndCsrfService.thucThiGhiNhieuTaiKhoanCoKiemLaiQuyenTrongTransaction(
+                        rawSessionCookie,
+                        ThaoTacNghiepVu.GHI_NHAN_LUOT_XEM_TIN,
+                        taiKhoanLienQuanIds,
+                        () -> null,
+                        tinId,
+                        ignored -> {},
+                        java.util.Map.of(),
+                        (principal, lockedAccounts) -> {
+                            Instant now = clock.instant();
+                            if (!kiemTraTinPort.kiemTraTinHopLeCongKhai(tinId, now)) {
+                                throw new ListingNotFoundException();
+                            }
+                            boolean daLuu = lichSuXemRepository.saveIfTinCongKhai(
+                                    LichSuXem.taoMoi(principal.getTaiKhoanId(), tinId, now),
+                                    lockedAccounts
+                            );
+                            if (!daLuu) {
+                                throw new ListingNotFoundException();
+                            }
+                            return true;
+                        }
+                );
+            } catch (LichSuXemRepository.ChuTinChuaDuocKhoaException ex) {
+                if (daThuLai) {
+                    throw ex;
                 }
-        );
+                taiKhoanLienQuanIds = List.of(ex.getChuTinId());
+            }
+        }
     }
 }

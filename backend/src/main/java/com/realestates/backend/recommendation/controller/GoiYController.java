@@ -93,7 +93,10 @@ public class GoiYController {
                 authSessionCookieConfig.getSessionCookieName()
         );
 
-        boolean daGhiNhan = tuongTacApplicationService.ghiNhanTuongTac(sessionCookie, request);
+        boolean daGhiNhan = tuongTacApplicationService.ghiNhanLuotXem(
+                sessionCookie,
+                request != null ? request.tinId() : null
+        );
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.VARY, HttpHeaders.COOKIE)

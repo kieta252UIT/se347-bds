@@ -153,6 +153,28 @@ public class ThuatToanTinhDiemGoiY {
     }
 
     /**
+     * Tính điểm nền độc lập với vị trí GPS (phiên bản công thức 2) từ hồ sơ nhóm 30 ngày và độ mới tin đăng.
+     */
+    public BigDecimal tinhDiemNenDocLapViTri(
+            ThongTinTinGoiY tin,
+            DiemNhomSoThich hoSoNhom,
+            Instant now
+    ) {
+        BigDecimal diemSoThich = hoSoNhom != null ? hoSoNhom.tinhDiemChoTin(tin) : new BigDecimal("50.00");
+        BigDecimal diemDoMoi = tinhDiemDoMoi(tin.ngayDang(), now);
+        return diemSoThich.multiply(TRONG_SO_SO_THICH)
+                .add(diemDoMoi.multiply(TRONG_SO_DO_MOI))
+                .divide(new BigDecimal("0.70"), 4, RoundingMode.HALF_UP);
+    }
+
+    /**
+     * Tính điểm vị trí GPS ở bước đọc để cộng cùng điểm nền phiên bản 2.
+     */
+    public BigDecimal tinhDiemViTri(ViTriToaDo toaDoTin, ViTriToaDo toaDoNguoiDung) {
+        return tinhDiemKhoangCach(toaDoTin, toaDoNguoiDung).setScale(4, RoundingMode.HALF_UP);
+    }
+
+    /**
      * Tính điểm cho người mới / khách chưa có lịch sử (chủ yếu dựa vào độ mới và khoảng cách địa lý).
      */
     public BigDecimal tinhDiemNguoiMoiHoacKhach(
