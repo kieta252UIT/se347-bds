@@ -1,50 +1,13 @@
 import React, { useState } from "react";
 import { authService } from "@/services/authService";
-import { setCsrfToken } from "@/services/api";
-import { useAuthStore } from "@/stores/useAuthStore";
+import {
+  RESET_LOGOUT_INCOMPLETE_MESSAGE,
+  resolvePasswordResetErrorMessage,
+} from "@/services/passwordResetFlow";
 import { toast } from "@/stores/useToastStore";
 import { LockIcon, EyeIcon, EyeOffIcon } from "@/components/auth/AuthIcons";
 
 type Step = "email" | "otp" | "done";
-
-function resolvePasswordResetErrorMessage(err: unknown, fallback: string): string {
-  const errObj = err as { code?: string; maLoi?: string; message?: string; thongDiep?: string; status?: number };
-  const code = errObj?.code || errObj?.maLoi;
-  if (code === "TAM_GIAN_DOAN" || errObj?.status === 503) {
-    return (
-      "Không thể xác minh mã OTP lúc này do kết nối tới máy chủ xác thực bị chậm. Vui lòng kiểm tra lại mã OTP hoặc thử lại sau ít giây."
-    );
-  }
-  if (code === "DAT_LAI_DANG_XU_LY") {
-    return (
-      errObj?.thongDiep ||
-      errObj?.message ||
-      "Thao tác đặt lại mật khẩu của tài khoản đang được xử lý. Vui lòng đợi trong giây lát."
-    );
-  }
-  if (code === "KET_QUA_DAT_LAI_CHUA_XAC_DINH") {
-    return (
-      errObj?.thongDiep ||
-      errObj?.message ||
-      "Chưa xác định được toàn bộ kết quả đặt lại do gián đoạn kết nối. Không tự gửi lại liên tục; hãy thử lại sau khi hệ thống tự động đối chiếu (khoảng 30 giây)."
-    );
-  }
-  if (code === "MAT_KHAU_KHONG_DAT_CHINH_SACH") {
-    return (
-      errObj?.thongDiep ||
-      errObj?.message ||
-      "Mật khẩu mới không đạt chính sách bảo mật (tối thiểu 8 ký tự, tối đa 72 bytes UTF-8)."
-    );
-  }
-  if (code === "LIEN_KET_KHONG_HOP_LE") {
-    return (
-      errObj?.thongDiep ||
-      errObj?.message ||
-      "Mã OTP khôi phục không hợp lệ, đã hết hạn hoặc đã được sử dụng."
-    );
-  }
-  return errObj?.thongDiep || errObj?.message || fallback;
-}
 
 interface ForgotPasswordModalProps {
   onClose: () => void;
@@ -104,30 +67,21 @@ export default function ForgotPasswordModal({ onClose, onSwitchToRegister }: For
     try {
       setLoading(true);
       setMessage(null);
-      const result = await authService.resetPassword({
+      const { result, logoutSucceeded } = await authService.resetPasswordAndLogout({
         email: email.trim().toLowerCase(),
         otp: trimmedOtp,
         matKhauMoi: newPassword,
       });
 
-      // Reset thu hồi các phiên của tài khoản đích. Logout kết thúc phiên
-      // browser hiện tại theo hợp đồng, kể cả khi browser đang ở tài khoản khác.
-      try {
-        await authService.logout();
-      } catch {
-        // Reset đã thành công; không retry ngầm vì browser có thể đã chuyển
-        // sang một phiên mới trong lúc request logout gặp lỗi.
+      if (!logoutSucceeded) {
         setStep("done");
         setMessage({
           type: "success",
-          text: "Mật khẩu đã được đặt lại. Chưa hoàn tất đăng xuất ở trình duyệt này; hãy kiểm tra tài khoản hiện tại rồi chủ động đăng xuất nếu cần.",
+          text: RESET_LOGOUT_INCOMPLETE_MESSAGE,
         });
         return;
       }
 
-      // Khi đặt lại mật khẩu thành công, toàn bộ phiên cũ trên DB đã bị thu hồi (moc_thu_hoi + 1)
-      useAuthStore.getState().clearAuth();
-      setCsrfToken(null);
       setStep("done");
       toast.success(
         result.thongDiep || "Mật khẩu đã được đặt lại thành công! Bạn có thể đăng nhập bằng mật khẩu mới.",

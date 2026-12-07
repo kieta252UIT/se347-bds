@@ -1,4 +1,7 @@
-import api from "@/services/api";
+import api, { setCsrfToken } from "@/services/api";
+import { runWithAuthCookieLock } from "@/services/authCookieLock";
+import { createResetPasswordAndLogout } from "@/services/passwordResetFlow";
+import { useAuthStore } from "@/stores/useAuthStore";
 import type {
   RegisterPayload,
   LoginPayload,
@@ -11,6 +14,52 @@ import type {
   DatLaiKetQua,
   DangNhapKetQua,
 } from "@/types/auth";
+
+async function performLogoutRequest(): Promise<void> {
+  await api.post("/auth/logout");
+}
+
+async function performResetPasswordRequest(payload: DatLaiMatKhauPayload): Promise<DatLaiKetQua> {
+  const trimmedOtp = payload.otp?.trim();
+  const trimmedTokenHash = payload.tokenHash?.trim() || trimmedOtp || "";
+  const body: Record<string, string> = {
+    tokenHash: trimmedTokenHash,
+    matKhauMoi: payload.matKhauMoi,
+  };
+  if (trimmedOtp) {
+    body.otp = trimmedOtp;
+  }
+  if (payload.email && payload.email.trim()) {
+    body.email = payload.email.trim().toLowerCase();
+  }
+  const response = await api.post<DatLaiKetQua>("/auth/password/reset", body);
+  return response.data;
+}
+
+const resetPasswordAndLogoutImpl = createResetPasswordAndLogout({
+  runWithLock: runWithAuthCookieLock,
+  resetPassword: performResetPasswordRequest,
+  performLogout: performLogoutRequest,
+  probeSessionActive: async () => {
+    try {
+      await api.get("/me");
+      return "active";
+    } catch (err: unknown) {
+      const status = (err as { status?: number })?.status;
+      return status === 401 ? "unauthorized" : "error";
+    }
+  },
+  getAuthState: () => {
+    const state = useAuthStore.getState();
+    return {
+      isAuthenticated: state.isAuthenticated,
+      userEmail: state.user?.email ?? null,
+    };
+  },
+  clearAuth: () => useAuthStore.getState().clearAuth(),
+  clearAuthNotice: () => useAuthStore.getState().clearAuthNotice(),
+  clearCsrfToken: () => setCsrfToken(null),
+});
 
 /**
  * Service tập trung xử lý các API Xác thực và Phiên (FR-15 / UC-25, UC-26, UC-27)
@@ -28,8 +77,10 @@ export const authService = {
    * Đăng nhập tạo phiên opaque và nhận cookie HttpOnly (UC-27 / POST /api/auth/login)
    */
   async login(payload: LoginPayload): Promise<DangNhapKetQua> {
-    const response = await api.post<DangNhapKetQua>("/auth/login", payload);
-    return response.data;
+    return runWithAuthCookieLock(async () => {
+      const response = await api.post<DangNhapKetQua>("/auth/login", payload);
+      return response.data;
+    });
   },
 
   /**
@@ -52,7 +103,7 @@ export const authService = {
    * Đăng xuất thu hồi phiên (UC-28 / POST /api/auth/logout)
    */
   async logout(): Promise<void> {
-    await api.post("/auth/logout");
+    await runWithAuthCookieLock(performLogoutRequest);
   },
 
   /**
@@ -67,19 +118,12 @@ export const authService = {
    * Xác nhận OTP 6 chữ số hoặc tokenHash và đặt lại mật khẩu mới (POST /api/auth/password/reset)
    */
   async resetPassword(payload: DatLaiMatKhauPayload): Promise<DatLaiKetQua> {
-    const trimmedOtp = payload.otp?.trim();
-    const trimmedTokenHash = payload.tokenHash?.trim() || trimmedOtp || "";
-    const body: Record<string, string> = {
-      tokenHash: trimmedTokenHash,
-      matKhauMoi: payload.matKhauMoi,
-    };
-    if (trimmedOtp) {
-      body.otp = trimmedOtp;
-    }
-    if (payload.email && payload.email.trim()) {
-      body.email = payload.email.trim().toLowerCase();
-    }
-    const response = await api.post<DatLaiKetQua>("/auth/password/reset", body);
-    return response.data;
+    return performResetPasswordRequest(payload);
   },
+
+  /**
+   * Đặt lại mật khẩu (UC-29) và đồng bộ đăng xuất/dọn cookie phiên trên trình duyệt hiện tại
+   * khi phiên thuộc về tài khoản đích (dùng chung cho cả ForgotPasswordModal và ForgotPasswordPage).
+   */
+  resetPasswordAndLogout: resetPasswordAndLogoutImpl,
 };
