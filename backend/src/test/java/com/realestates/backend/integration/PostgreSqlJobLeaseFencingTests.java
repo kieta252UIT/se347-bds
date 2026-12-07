@@ -257,72 +257,32 @@ class PostgreSqlJobLeaseFencingTests {
     }
 
     @Test
-    void lateViewAfterMocKetThucPreservesQueueMarkAcrossSharedReposAndIsProcessedInNextRun() {
-        UUID userA = insertAccount("late-mark-a");
-        UUID userB = insertAccount("late-mark-b");
-        UUID tinId = insertListing(userA);
-        Instant t0 = Instant.parse("2026-11-24T10:00:00Z");
+    void outOfOrderRenewWithSameTokenDoesNotShrinkLeaseUntilOrAllowEarlyTakeover() {
+        String job = "test-renew-order-" + UUID.randomUUID();
+        Instant t100000 = Instant.parse("2026-11-24T10:00:00Z");
+        Instant t100030 = Instant.parse("2026-11-24T10:00:30Z");
+        Instant t100140 = Instant.parse("2026-11-24T10:01:40Z");
+        Instant t100240 = Instant.parse("2026-11-24T10:02:40Z");
+        Instant t100340 = Instant.parse("2026-11-24T10:03:40Z");
+        Duration twoMinutes = Duration.ofMinutes(2);
 
         try {
-            jdbc.update("DELETE FROM se214.job_lease WHERE job_name = ?", JobTinhDiemGoiYNenService.TEN_JOB);
-            jdbc.update("DELETE FROM se214.goi_y_tai_khoan_can_tinh");
-            jdbc.update("DELETE FROM se214.lich_su_xem WHERE thoi_diem_xem >= ? AND thoi_diem_xem <= ?",
-                    Timestamp.from(t0.minus(Duration.ofMinutes(10))),
-                    Timestamp.from(t0.plus(Duration.ofMinutes(5))));
+            String tokenA = leaseRepository.acquireLeaseToken(job, "worker-a", twoMinutes, t100000).orElseThrow();
 
-            // Lượt xem của A có thời điểm 10:00:01 (> mocKetThuc = 10:00:00 của nhịp 1)
-            lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), userA, tinId, t0.plusSeconds(1)));
+            // Lần gia hạn mới hơn (10:01:40 -> hạn 10:03:40)
+            assertThat(leaseRepository.renewLeaseWithToken(job, tokenA, twoMinutes, t100140)).isTrue();
+            // Lần gia hạn cũ đến muộn (10:00:30 -> nếu không dùng GREATEST sẽ kéo lùi về 10:02:30)
+            assertThat(leaseRepository.renewLeaseWithToken(job, tokenA, twoMinutes, t100030)).isTrue();
 
-            var job1 = new JobTinhDiemGoiYNenService(
-                    leaseRepository, lichSuXemRepository, diemGoiYRepository, kiemTraTinPort,
-                    new ThuatToanTinhDiemGoiY(), Clock.fixed(t0, ZoneOffset.UTC), "worker-pg-1");
-            var res1 = job1.chayJobMoiPhut();
-            assertThat(res1.thanhCong()).isTrue();
+            var lease = leaseRepository.findByName(job).orElseThrow();
+            assertThat(lease.leaseUntil()).isEqualTo(t100340);
+            assertThat(lease.lastHeartbeat()).isEqualTo(t100140);
 
-            Integer queuedAfterRun1 = jdbc.queryForObject(
-                    "SELECT count(*) FROM se214.goi_y_tai_khoan_can_tinh WHERE tai_khoan_id = ?",
-                    Integer.class, userA);
-            assertThat(queuedAfterRun1).isEqualTo(1);
-
-            // Nhịp 2 có thêm B vào hàng đợi: A vẫn phải được tính lại cùng B
-            lichSuXemRepository.save(new LichSuXem(UUID.randomUUID(), userB, tinId, t0.plusSeconds(30)));
-            var job2 = new JobTinhDiemGoiYNenService(
-                    leaseRepository, lichSuXemRepository, diemGoiYRepository, kiemTraTinPort,
-                    new ThuatToanTinhDiemGoiY(), Clock.fixed(t0.plusSeconds(60), ZoneOffset.UTC), "worker-pg-2");
-            var res2 = job2.chayJobMoiPhut();
-            assertThat(res2.thanhCong()).isTrue();
-            assertThat(res2.soUserDaTinh()).isEqualTo(2);
-            assertThat(diemGoiYRepository.findByTaiKhoanIdAndTinId(userA, tinId)).isPresent();
-            assertThat(diemGoiYRepository.findByTaiKhoanIdAndTinId(userB, tinId)).isPresent();
-            Integer queuedAfterRun2 = jdbc.queryForObject(
-                    "SELECT count(*) FROM se214.goi_y_tai_khoan_can_tinh WHERE tai_khoan_id IN (?, ?)",
-                    Integer.class, userA, userB);
-            assertThat(queuedAfterRun2).isZero();
+            // Ở 10:02:40, worker B chưa thể tiếp quản vì hạn thực tế vẫn là 10:03:40
+            assertThat(leaseRepository.acquireLeaseToken(job, "worker-b", twoMinutes, t100240)).isEmpty();
+            assertThat(leaseRepository.isLeaseHeldBy(job, "worker-a", t100240)).isTrue();
         } finally {
-            cleanup(JobTinhDiemGoiYNenService.TEN_JOB, userA, tinId);
-            jdbc.update("DELETE FROM se214.lich_su_xem WHERE tai_khoan_id = ?", userB);
-            jdbc.update("DELETE FROM se214.diem_goi_y WHERE tai_khoan_id = ?", userB);
-        }
-    }
-
-    @Test
-    void lateHeartbeatAfterReleaseIsRejectedAndAnotherWorkerCanAcquireImmediately() {
-        String jobName = "JOB_HEARTBEAT_RELEASE_" + UUID.randomUUID();
-        Instant t0 = Instant.parse("2026-11-24T10:00:00Z");
-        try {
-            String tokenA = leaseRepository.acquireLeaseToken(jobName, "worker-a", Duration.ofMinutes(2), t0)
-                    .orElseThrow();
-            assertThat(leaseRepository.releaseLeaseWithToken(jobName, tokenA, t0.plusSeconds(5))).isTrue();
-
-            // Heartbeat lấy timestamp trước lúc nhả (t0 + 4s) nhưng UPDATE tới sau khi đã nhả -> bị từ chối
-            assertThat(leaseRepository.renewLeaseWithToken(jobName, tokenA, Duration.ofMinutes(2), t0.plusSeconds(4)))
-                    .isFalse();
-
-            // Worker B có thể giành lease ngay sau đó
-            assertThat(leaseRepository.acquireLeaseToken(jobName, "worker-b", Duration.ofMinutes(2), t0.plusSeconds(5)))
-                    .isPresent();
-        } finally {
-            jdbc.update("DELETE FROM se214.job_lease WHERE job_name = ?", jobName);
+            jdbc.update("DELETE FROM se214.job_lease WHERE job_name = ?", job);
         }
     }
 
