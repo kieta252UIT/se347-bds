@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { AuthState, UserProfile, UserRole } from "@/types/auth";
-import api from "@/services/api";
-import { runWithAuthCookieLock } from "@/services/authCookieLock";
+import api, { setCsrfToken } from "@/services/api";
+import { withAuthCookieLock } from "@/services/authCookieLock";
 
 export interface AuthNotice {
   text: string;
@@ -43,6 +43,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
       role: "KHACH",
       isAuthenticated: false,
       isLoading: false,
+      authNotice: null,
     });
   },
 
@@ -72,10 +73,10 @@ export const useAuthStore = create<AuthStore>((set) => ({
   },
 
   checkSession: async () => {
-    return runWithAuthCookieLock(async () => {
+    await withAuthCookieLock(async () => {
       try {
         set({ isLoading: true });
-        // Thử lấy thông tin người dùng từ cookie phiên hiện tại (GET /api/me theo openapi-sprint-1.yaml)
+        // GET /api/me giữ cùng khóa với các thao tác có thể thay cookie phiên.
         const response = await api.get<UserProfile>("/me");
         if (response.data) {
           if (response.data.trangThai === "bi_khoa") {
@@ -97,8 +98,13 @@ export const useAuthStore = create<AuthStore>((set) => ({
             isLoading: false,
           });
         }
-      } catch {
-        // Khi chưa đăng nhập hoặc phiên hết hạn/bị thu hồi/bị khóa
+      } catch (error: unknown) {
+        if ((error as { status?: number })?.status === 503) {
+          // Lỗi gián đoạn khi kiểm tra phiên không chứng minh cookie đã mất hiệu lực.
+          set({ isLoading: false });
+          return;
+        }
+        // Khi chưa đăng nhập, phiên hết hạn/thu hồi hoặc tài khoản bị khóa.
         set({
           user: null,
           role: "KHACH" as UserRole,
@@ -110,19 +116,24 @@ export const useAuthStore = create<AuthStore>((set) => ({
   },
 
   logout: async () => {
-    return runWithAuthCookieLock(async () => {
-      try {
-        await api.post("/auth/logout");
-      } catch {
-        // Bỏ qua lỗi mạng khi logout để luôn xóa trạng thái ở client
-      } finally {
-        set({
-          user: null,
-          role: "KHACH",
-          isAuthenticated: false,
-          isLoading: false,
+    try {
+      await withAuthCookieLock(async () => {
+        const { data: csrf } = await api.get<{ csrfToken: string }>("/csrf");
+        setCsrfToken(csrf.csrfToken);
+        await api.post("/auth/logout", undefined, {
+          headers: { "X-CSRF-Token": csrf.csrfToken },
         });
-      }
-    });
+      });
+    } catch {
+      // Bỏ qua lỗi mạng khi logout để luôn xóa trạng thái ở client
+    } finally {
+      set({
+        user: null,
+        role: "KHACH",
+        isAuthenticated: false,
+        isLoading: false,
+        authNotice: null,
+      });
+    }
   },
 }));

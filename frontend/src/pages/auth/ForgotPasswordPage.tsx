@@ -1,10 +1,7 @@
 import React, { useState } from "react";
 import { Link, useNavigate, useSearchParams, useLocation } from "react-router";
 import { authService } from "@/services/authService";
-import {
-  RESET_LOGOUT_INCOMPLETE_MESSAGE,
-  resolvePasswordResetErrorMessage,
-} from "@/services/passwordResetFlow";
+import { useAuthStore } from "@/stores/useAuthStore";
 import { toast } from "@/stores/useToastStore";
 import {
   BrandHomeIcon,
@@ -15,6 +12,45 @@ import {
   AlertIcon,
 } from "@/components/auth/AuthIcons";
 import "./auth.css";
+
+function resolveResetErrorMessage(err: unknown, fallback: string): string {
+  const errObj = err as { code?: string; maLoi?: string; message?: string; thongDiep?: string; status?: number };
+  const code = errObj?.code || errObj?.maLoi;
+  if (code === "TAM_GIAN_DOAN" || errObj?.status === 503) {
+    return (
+      "Không thể xác minh mã OTP lúc này do kết nối tới máy chủ xác thực bị chậm. Vui lòng kiểm tra lại mã OTP hoặc thử lại sau ít giây."
+    );
+  }
+  if (code === "DAT_LAI_DANG_XU_LY") {
+    return (
+      errObj?.thongDiep ||
+      errObj?.message ||
+      "Thao tác đặt lại mật khẩu của tài khoản đang được xử lý. Vui lòng đợi trong giây lát."
+    );
+  }
+  if (code === "KET_QUA_DAT_LAI_CHUA_XAC_DINH") {
+    return (
+      errObj?.thongDiep ||
+      errObj?.message ||
+      "Chưa xác định được toàn bộ kết quả đặt lại do gián đoạn kết nối. Không tự gửi lại liên tục; hãy thử lại sau khi hệ thống tự động đối chiếu (khoảng 30 giây)."
+    );
+  }
+  if (code === "MAT_KHAU_KHONG_DAT_CHINH_SACH") {
+    return (
+      errObj?.thongDiep ||
+      errObj?.message ||
+      "Mật khẩu mới không đạt chính sách bảo mật (tối thiểu 8 ký tự, tối đa 72 bytes UTF-8)."
+    );
+  }
+  if (code === "LIEN_KET_KHONG_HOP_LE") {
+    return (
+      errObj?.thongDiep ||
+      errObj?.message ||
+      "Mã OTP hoặc liên kết khôi phục không hợp lệ, đã hết hạn hoặc đã được sử dụng."
+    );
+  }
+  return errObj?.thongDiep || errObj?.message || fallback;
+}
 
 export function ForgotPasswordPage() {
   const navigate = useNavigate();
@@ -63,7 +99,7 @@ export function ForgotPasswordPage() {
     } catch (err: unknown) {
       setMessage({
         type: "error",
-        text: resolvePasswordResetErrorMessage(err, "Có lỗi xảy ra. Vui lòng thử lại sau."),
+        text: resolveResetErrorMessage(err, "Có lỗi xảy ra. Vui lòng thử lại sau."),
       });
     } finally {
       setLoading(false);
@@ -88,22 +124,15 @@ export function ForgotPasswordPage() {
     try {
       setLoading(true);
       setMessage(null);
-      const { result, logoutSucceeded } = await authService.resetPasswordAndLogout({
+      const { result, logoutCompleted } = await authService.resetPasswordAndLogout({
         email: email.trim() ? email.trim().toLowerCase() : undefined,
         otp: !tokenHashFromUrl ? trimmedOtp : undefined,
         tokenHash: tokenHashFromUrl || trimmedOtp,
         matKhauMoi: newPassword,
       });
-
-      if (!logoutSucceeded) {
-        setStep("done");
-        setMessage({
-          type: "success",
-          text: RESET_LOGOUT_INCOMPLETE_MESSAGE,
-        });
-        return;
+      if (logoutCompleted) {
+        useAuthStore.getState().clearAuth();
       }
-
       setStep("done");
       toast.success(
         result.thongDiep || "Đặt lại mật khẩu thành công! Hãy đăng nhập lại bằng mật khẩu mới của bạn.",
@@ -111,14 +140,14 @@ export function ForgotPasswordPage() {
       );
       setMessage({
         type: "success",
-        text:
-          result.thongDiep ||
-          "Đặt lại mật khẩu thành công! Tất cả phiên cũ đã được thu hồi. Hãy đăng nhập lại bằng mật khẩu mới.",
+        text: logoutCompleted
+          ? `${result.thongDiep || "Đặt lại mật khẩu thành công! Tất cả phiên cũ đã được thu hồi."} Phiên ở trình duyệt này cũng đã đăng xuất; hãy đăng nhập lại bằng mật khẩu mới.`
+          : "Đặt lại mật khẩu thành công và các phiên cũ đã bị thu hồi. Chưa hoàn tất đăng xuất ở trình duyệt này; hãy kiểm tra tài khoản hiện tại rồi chủ động đăng xuất nếu cần.",
       });
     } catch (err: unknown) {
       setMessage({
         type: "error",
-        text: resolvePasswordResetErrorMessage(
+        text: resolveResetErrorMessage(
           err,
           "Mã OTP hoặc liên kết không hợp lệ hoặc đã hết hạn. Vui lòng thử lại."
         ),

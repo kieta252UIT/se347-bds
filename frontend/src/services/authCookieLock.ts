@@ -1,15 +1,14 @@
-let cookieLockTail: Promise<void> = Promise.resolve();
+type AuthCookieTask<T> = () => Promise<T>;
 
-/**
- * Tuần tự hóa các thao tác đọc/ghi cookie phiên và CSRF trên trình duyệt
- * (login, logout, checkSession, resetPasswordAndLogout) để tránh race condition
- * giữa các request đồng thời.
- */
-export function runWithAuthCookieLock<T>(task: () => Promise<T>): Promise<T> {
-  const current = cookieLockTail.then(task, task);
-  cookieLockTail = current.then(
-    () => undefined,
-    () => undefined
-  );
-  return current;
+let fallbackAuthCookieQueue: Promise<void> = Promise.resolve();
+
+/** Serializes requests that can read or replace the authentication cookies. */
+export function withAuthCookieLock<T>(task: AuthCookieTask<T>): Promise<T> {
+  if (typeof navigator !== "undefined" && navigator.locks?.request) {
+    return navigator.locks.request("se214-auth-cookie", task);
+  }
+
+  const result = fallbackAuthCookieQueue.then(task, task);
+  fallbackAuthCookieQueue = result.then(() => undefined, () => undefined);
+  return result;
 }
