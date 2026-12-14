@@ -170,17 +170,9 @@ function formatDateTimeVi(isoString: string): string {
 
 export function PropertyDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const location = useLocation();
   const navigate = useNavigate();
+  const location = useLocation();
   const { isAuthenticated, isUser, user } = useAuth();
-
-  const statePreview = (
-    location.state as { previewMyListing?: MyListingItem } | null
-  )?.previewMyListing;
-  const matchedMyListing =
-    statePreview && String(statePreview.id) === String(id)
-      ? statePreview
-      : undefined;
 
   const [listing, setListing] = useState<TinCongKhaiDto | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -232,7 +224,15 @@ export function PropertyDetailPage() {
         // api.ts trả lỗi đã chuẩn hóa: mã HTTP nằm ở err.status.
         const status = (err as { status?: number })?.status;
 
-        // Giữ preview được truyền từ trang quản lý tin của chính người dùng.
+        // 1. Kiểm tra nếu người dùng bấm xem từ trang Quản lý tin đăng cá nhân (/quan-ly-tin)
+        const statePreview = (
+          location.state as { previewMyListing?: MyListingItem } | null
+        )?.previewMyListing;
+        const matchedMyListing =
+          statePreview && String(statePreview.id) === String(id)
+            ? statePreview
+            : undefined;
+
         if (matchedMyListing) {
           setListing(
             buildTinFromMyListing(matchedMyListing, {
@@ -244,7 +244,7 @@ export function PropertyDetailPage() {
           return;
         }
 
-        // Nếu là ID số của dữ liệu mẫu minh họa khi xem demo
+        // 2. Nếu là ID số của dữ liệu mẫu minh họa khi xem demo
         if (/^\d+$/.test(id)) {
           const demo = buildDemoTinCongKhai(Number(id));
           if (demo) {
@@ -267,15 +267,7 @@ export function PropertyDetailPage() {
     return () => {
       active = false;
     };
-  }, [
-    id,
-    isAuthenticated,
-    isUser,
-    matchedMyListing,
-    user?.emailDaXacMinh,
-    user?.hoTen,
-    user?.soDienThoai,
-  ]);
+  }, [id, isAuthenticated, isUser, location.state, user?.emailDaXacMinh, user?.hoTen, user?.soDienThoai]);
 
   // Kiểm tra trạng thái đã lưu trong danh sách yêu thích (đọc đủ các trang ngoài 50 mục đầu - M14)
   useEffect(() => {
@@ -791,7 +783,7 @@ export function PropertyDetailPage() {
                   ? "Đã lưu vào tin yêu thích (Bỏ lưu)"
                   : "Lưu vào danh sách yêu thích"}
               </button>
-              {(!isAuthenticated || isUser) && !matchedMyListing && !/^\d+$/.test(String(listing.id)) && (
+              {(!isAuthenticated || isUser) && !/^\d+$/.test(String(listing.id)) && (
                 <ReportListingModal
                   key={`${listing.id}:${user?.id ?? "guest"}`}
                   listingId={String(listing.id)}
