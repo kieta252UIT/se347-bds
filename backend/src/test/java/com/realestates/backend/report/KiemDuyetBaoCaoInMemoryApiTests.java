@@ -105,7 +105,7 @@ class KiemDuyetBaoCaoInMemoryApiTests {
         tinDangRepository = new InMemoryTinDangRepository(anhTinRepository);
         goiDayTinRepository = new InMemoryGoiDayTinRepository();
         quanTriTaiKhoanRepository = new InMemoryQuanTriTaiKhoanRepository(taiKhoanRepository);
-        baoCaoRepository = new InMemoryBaoCaoViPhamRepository(tinDangRepository);
+        baoCaoRepository = new InMemoryBaoCaoViPhamRepository(tinDangRepository, quanTriTaiKhoanRepository);
         kiemDuyetBaoCaoRepository = new InMemoryKiemDuyetBaoCaoRepository(
                 baoCaoRepository,
                 tinDangRepository,
