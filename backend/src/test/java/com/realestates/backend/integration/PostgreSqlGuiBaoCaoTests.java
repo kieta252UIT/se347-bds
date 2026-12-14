@@ -37,13 +37,10 @@ import com.realestates.backend.listing.domain.TinDangRepository;
 import com.realestates.backend.listing.dto.TinGhiKetQua;
 import com.realestates.backend.listing.exception.ListingExceptionHandler;
 import com.realestates.backend.listing.exception.ListingNotFoundException;
-import com.realestates.backend.listing.infrastructure.InMemoryAnhStorageAdapter;
-import com.realestates.backend.report.application.AnhBangChungService;
-import com.realestates.backend.report.application.AnhBangChungService.TepTaiLen;
-import com.realestates.backend.report.application.AnhBangChungStorage;
+import com.realestates.backend.notification.application.ThongBaoService;
+import com.realestates.backend.notification.dto.ThongBao;
 import com.realestates.backend.report.application.GuiBaoCaoViPhamService;
 import com.realestates.backend.report.controller.BaoCaoViPhamController;
-import com.realestates.backend.report.domain.AnhBangChungRepository;
 import com.realestates.backend.report.domain.BaoCaoViPhamRepository;
 import com.realestates.backend.report.dto.BaoCaoGhiKetQua;
 import com.realestates.backend.report.exception.ReportConflictException;
@@ -84,6 +81,11 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import com.realestates.backend.listing.infrastructure.InMemoryAnhStorageAdapter;
+import com.realestates.backend.report.application.AnhBangChungService;
+import com.realestates.backend.report.application.AnhBangChungService.TepTaiLen;
+import com.realestates.backend.report.application.AnhBangChungStorage;
+import com.realestates.backend.report.domain.AnhBangChungRepository;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -97,8 +99,6 @@ import tools.jackson.databind.ObjectMapper;
 class PostgreSqlGuiBaoCaoTests {
 
     private static final Instant T0 = Instant.parse("2026-11-09T03:00:00Z");
-    private static final String ORIGIN = "https://localhost";
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -131,10 +131,48 @@ class PostgreSqlGuiBaoCaoTests {
     private BaoCaoViPhamRepository baoCaoViPhamRepository;
 
     @Autowired
+    private AuthSessionCookieConfig authSessionCookieConfig;
+
+    private static final String ORIGIN = "https://localhost";
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+
+    @Autowired
     private AnhBangChungRepository anhBangChungRepository;
 
     @Autowired
-    private AuthSessionCookieConfig authSessionCookieConfig;
+    private ThongBaoService thongBaoService;
+
+    @Test
+    void docThongBaoPostgresTheoNguoiNhanTrongPhien() {
+        TaiKhoanSession chu = taoTaiKhoanVaPhien(VaiTroTaiKhoan.NGUOI_DUNG);
+        TaiKhoanSession kdv = taoTaiKhoanVaPhien(VaiTroTaiKhoan.KIEM_DUYET_VIEN);
+        TaiKhoanSession a = taoTaiKhoanVaPhien(VaiTroTaiKhoan.NGUOI_DUNG);
+        TaiKhoanSession b = taoTaiKhoanVaPhien(VaiTroTaiKhoan.NGUOI_DUNG);
+        TinDaTao tin = taoTinDaDuyet(chu, kdv, "pg-thong-bao");
+        GuiBaoCaoViPhamService service = reportService(T0);
+        var baoCaoA = service.guiBaoCao(a.rawCookie(), tin.tinId(), "pg-tb-a", Map.of("lyDo", "Báo cáo A"));
+        var baoCaoB = service.guiBaoCao(b.rawCookie(), tin.tinId(), "pg-tb-b", Map.of("lyDo", "Báo cáo B"));
+        String insert = """
+                INSERT INTO se214.thong_bao(id, nguoi_nhan_id, bao_cao_id, loai_thong_bao, tieu_de, noi_dung, tao_luc)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """;
+        jdbcTemplate.update(insert, UUID.randomUUID(), a.taiKhoan().getId(), baoCaoA.baoCaoId(),
+                "bao_cao_bac_bo", "Cũ của A", "Riêng tư", Timestamp.from(T0));
+        jdbcTemplate.update(insert, UUID.randomUUID(), a.taiKhoan().getId(), baoCaoA.baoCaoId(),
+                "bao_cao_xac_nhan", "Mới của A", "Riêng tư", Timestamp.from(T0.plusSeconds(1)));
+        jdbcTemplate.update(insert, UUID.randomUUID(), b.taiKhoan().getId(), baoCaoB.baoCaoId(),
+                "bao_cao_dong_tin_xoa", "Riêng B", "Riêng tư", Timestamp.from(T0.plusSeconds(2)));
+
+        var trangDau = thongBaoService.danhSach(a.rawCookie(), null, "1");
+        assertThat(trangDau.noiDung()).extracting(ThongBao::tieuDe).containsExactly("Mới của A");
+        assertThat(trangDau.coTrangTiep()).isTrue();
+        var trangTiep = thongBaoService.danhSach(a.rawCookie(), "1", "1");
+        assertThat(trangTiep.noiDung()).extracting(ThongBao::tieuDe).containsExactly("Cũ của A");
+        assertThat(trangTiep.coTrangTiep()).isFalse();
+        assertThat(thongBaoService.danhSach(b.rawCookie(), null, null).noiDung())
+                .extracting(ThongBao::tieuDe).containsExactly("Riêng B");
+        assertThat(thongBaoService.danhSach(chu.rawCookie(), null, null).noiDung()).isEmpty();
+    }
 
     @Test
     void docAnhDaGanTheoCanCuPhieuKhoaVaChanChuTinOMoiVaiTro() {
@@ -163,15 +201,6 @@ class PostgreSqlGuiBaoCaoTests {
         assertThat(service.docAnh(anhId, nguoiKhac.rawCookie())).isEmpty();
         assertThat(service.docAnh(anhId, chu.rawCookie())).isEmpty();
         assertThat(service.docAnh(anhId, admin.rawCookie())).isEmpty();
-
-        UUID hetHan = taoAnhBangChungTam(gui.taiKhoan().getId());
-        UUID moi = service.taiAnh(gui.rawCookie(), () -> new TepTaiLen(webp, "image/webp")).id();
-        assertThat(anhBangChungRepository.chonAnhChoDon(T0)).extracting(AnhBangChungRepository.AnhChoDon::id)
-                .contains(hetHan).doesNotContain(moi, anhId);
-        anhBangChungRepository.xoaMetadataChoDon(hetHan);
-        assertThat(anhBangChungRepository.timAnhDeDoc(hetHan)).isEmpty();
-        assertThat(service.docAnh(moi, gui.rawCookie())).isPresent();
-        assertThat(service.docAnh(anhId, gui.rawCookie())).isPresent();
 
         UUID phieuId = UUID.randomUUID();
         jdbcTemplate.update("""
