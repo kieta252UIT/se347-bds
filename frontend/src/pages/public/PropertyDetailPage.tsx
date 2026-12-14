@@ -229,8 +229,8 @@ export function PropertyDetailPage() {
       })
       .catch((err: unknown) => {
         if (!active) return;
-        const status = (err as { response?: { status?: number } })?.response
-          ?.status;
+        // api.ts trả lỗi đã chuẩn hóa: mã HTTP nằm ở err.status.
+        const status = (err as { status?: number })?.status;
 
         // Giữ preview được truyền từ trang quản lý tin của chính người dùng.
         if (matchedMyListing) {
