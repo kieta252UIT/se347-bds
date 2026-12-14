@@ -26,6 +26,7 @@ import com.realestates.backend.config.AuthSessionCookieConfig;
 import com.realestates.backend.exception.GlobalApiExceptionHandler;
 import com.realestates.backend.listing.application.QuanLyTinService;
 import com.realestates.backend.listing.application.TinDangService;
+import com.realestates.backend.listing.controller.DanhSachTinCuaToiController;
 import com.realestates.backend.listing.domain.ChuanHoaJson;
 import com.realestates.backend.listing.domain.DinhDangAnh;
 import com.realestates.backend.listing.dto.TinGhiKetQua;
@@ -141,7 +142,8 @@ class KiemDuyetBaoCaoInMemoryApiTests {
         ObjectMapper objectMapper = new ObjectMapper();
         mockMvc = MockMvcBuilders.standaloneSetup(
                         new BaoCaoViPhamController(guiBaoCaoService, cookieConfig, objectMapper),
-                        new KiemDuyetBaoCaoController(kiemDuyetBaoCaoService, cookieConfig, objectMapper)
+                        new KiemDuyetBaoCaoController(kiemDuyetBaoCaoService, cookieConfig, objectMapper),
+                        new DanhSachTinCuaToiController(quanLyTinService, cookieConfig)
                 )
                 .setControllerAdvice(
                         new AuthSessionSecurityExceptionHandler(),
@@ -271,11 +273,12 @@ class KiemDuyetBaoCaoInMemoryApiTests {
                 .andExpect(jsonPath("$.lyDoQuyetDinh").value(lyDoGo))
                 .andExpect(jsonPath("$.trangThaiTin").value("bi_go_vi_pham"));
 
-        assertThat(tinDangRepository.timTinTheoId(tin.tinId()))
-                .isPresent()
-                .get()
-                .extracting(InMemoryTinDangRepository.TinLuuTru::trangThai)
-                .isEqualTo("bi_go_vi_pham");
+        mockMvc.perform(get("/api/me/listings/{id}", tin.tinId())
+                        .cookie(new Cookie(cookieConfig.getSessionCookieName(), chu.rawSessionCookie())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.trangThai").value("bi_go_vi_pham"))
+                .andExpect(jsonPath("$.lyDoNgungHienThi").value(lyDoGo));
+
         assertThat(goiDayTinRepository.findGoiChuaKetThuc(tin.tinId())).isEmpty();
         GoiDayTin goiSauGo = goiDayTinRepository.findById(goi.id()).orElseThrow();
         assertThat(goiSauGo.trangThai()).isEqualTo("ket_thuc_do_go_tin");
@@ -296,16 +299,75 @@ class KiemDuyetBaoCaoInMemoryApiTests {
     }
 
     @Test
-    void bacBoBaoCaoTrongInMemoryVaChanXuLyLai() throws Exception {
+    void phanTrang51BaoCaoDaDongVaMoDuocBaoCaoThu51() throws Exception {
         Fixture chu = taoNguoiDung(VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true);
         Fixture nguoiGui = taoNguoiDung(VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true);
         Fixture kdv = taoNguoiDung(VaiTroTaiKhoan.KIEM_DUYET_VIEN, TrangThaiTaiKhoan.HOAT_DONG, true);
-        TinDaTao tin = taoTinCongKhai(chu, "tin-inmem-bb");
+        TinDaTao tin = taoTinCongKhai(chu, "tin-inmem-51");
 
-        String baoCaoId = guiBaoCao(nguoiGui, tin, "gui-bc-bb", "Tin có dấu hiệu trùng lặp hình ảnh");
+        UUID baoCaoThu51Id = null;
+        for (int i = 0; i < 51; i++) {
+            UUID id = baoCaoRepository.luuBaoCaoChoTest(
+                    tin.tinId(),
+                    nguoiGui.taiKhoanId(),
+                    tin.phienBanDaDuyetId(),
+                    "da_dong_" + i,
+                    "da_dong",
+                    T0.plusSeconds(i)
+            );
+            if (i == 50) {
+                baoCaoThu51Id = id;
+            }
+        }
+
+        mockMvc.perform(get("/api/moderation/reports")
+                        .param("trangThai", "da_dong")
+                        .param("trang", "1")
+                        .param("kichThuoc", "50")
+                        .cookie(new Cookie(cookieConfig.getSessionCookieName(), kdv.rawSessionCookie())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tongSo").value(51))
+                .andExpect(jsonPath("$.noiDung.length()").value(1))
+                .andExpect(jsonPath("$.noiDung[0].id").value(baoCaoThu51Id.toString()));
+
+        mockMvc.perform(get("/api/moderation/reports/{id}", baoCaoThu51Id)
+                        .cookie(new Cookie(cookieConfig.getSessionCookieName(), kdv.rawSessionCookie())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(baoCaoThu51Id.toString()))
+                .andExpect(jsonPath("$.trangThai").value("da_dong"));
+    }
+
+    @Test
+    void bacBoReplayVaKiemTraXungDotPhienBanTrongInMemory() throws Exception {
+        Fixture chu = taoNguoiDung(VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true);
+        Fixture nguoiGui = taoNguoiDung(VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true);
+        Fixture kdv = taoNguoiDung(VaiTroTaiKhoan.KIEM_DUYET_VIEN, TrangThaiTaiKhoan.HOAT_DONG, true);
+        TinDaTao tin = taoTinCongKhai(chu, "tin-inmem-bacbo");
+
+        String baoCao1 = guiBaoCao(nguoiGui, tin, "gui-bb-1", "Noi dung khong dung");
         String csrfKdv = sessionLifecycleAdapter.issueSessionCsrfToken(kdv.rawSessionCookie());
 
-        mockMvc.perform(post("/api/moderation/reports/{id}/decision", baoCaoId)
+        // Lệch If-Match -> 412 PHIEN_BAN_CU
+        mockMvc.perform(post("/api/moderation/reports/{id}/decision", baoCao1)
+                        .header(HttpHeaders.ORIGIN, ORIGIN)
+                        .header("X-CSRF-Token", csrfKdv)
+                        .header(KiemDuyetBaoCaoService.HEADER_IF_MATCH, "\"99\"")
+                        .header(KiemDuyetBaoCaoService.HEADER_IDEMPOTENCY_KEY, "qd-stale")
+                        .cookie(
+                                new Cookie(cookieConfig.getSessionCookieName(), kdv.rawSessionCookie()),
+                                new Cookie(cookieConfig.getCsrfCookieName(), csrfKdv)
+                        )
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(ChuanHoaJson.toJsonString(Map.of(
+                                "phienBanDaDuyetDaXemId", tin.phienBanDaDuyetId().toString(),
+                                "ketLuan", "bac_bo",
+                                "lyDo", "Tin hop le"
+                        ))))
+                .andExpect(status().isPreconditionFailed())
+                .andExpect(jsonPath("$.maLoi").value("PHIEN_BAN_CU"));
+
+        // Bác bỏ hợp lệ -> 200 da_bac_bo
+        mockMvc.perform(post("/api/moderation/reports/{id}/decision", baoCao1)
                         .header(HttpHeaders.ORIGIN, ORIGIN)
                         .header("X-CSRF-Token", csrfKdv)
                         .header(KiemDuyetBaoCaoService.HEADER_IF_MATCH, "\"0\"")
@@ -318,13 +380,13 @@ class KiemDuyetBaoCaoInMemoryApiTests {
                         .content(ChuanHoaJson.toJsonString(Map.of(
                                 "phienBanDaDuyetDaXemId", tin.phienBanDaDuyetId().toString(),
                                 "ketLuan", "bac_bo",
-                                "lyDo", "Không đủ căn cứ vi phạm"
+                                "lyDo", "Khong du can cu vi pham"
                         ))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.trangThaiBaoCao").value("da_bac_bo"));
 
         // Replay cùng Idempotency-Key vẫn giữ đúng 1 thông báo bác bỏ
-        mockMvc.perform(post("/api/moderation/reports/{id}/decision", baoCaoId)
+        mockMvc.perform(post("/api/moderation/reports/{id}/decision", baoCao1)
                         .header(HttpHeaders.ORIGIN, ORIGIN)
                         .header("X-CSRF-Token", csrfKdv)
                         .header(KiemDuyetBaoCaoService.HEADER_IF_MATCH, "\"0\"")
@@ -337,17 +399,18 @@ class KiemDuyetBaoCaoInMemoryApiTests {
                         .content(ChuanHoaJson.toJsonString(Map.of(
                                 "phienBanDaDuyetDaXemId", tin.phienBanDaDuyetId().toString(),
                                 "ketLuan", "bac_bo",
-                                "lyDo", "Không đủ căn cứ vi phạm"
+                                "lyDo", "Khong du can cu vi pham"
                         ))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.trangThaiBaoCao").value("da_bac_bo"));
 
-        List<ThongBaoLuuTru> tbBacBo = baoCaoRepository.layThongBaoTheoBaoCao(UUID.fromString(baoCaoId));
+        List<ThongBaoLuuTru> tbBacBo = baoCaoRepository.layThongBaoTheoBaoCao(UUID.fromString(baoCao1));
         assertThat(tbBacBo).hasSize(1);
         assertThat(tbBacBo.get(0).loaiThongBao()).isEqualTo("bao_cao_bac_bo");
         assertThat(tbBacBo.get(0).nguoiNhanId()).isEqualTo(nguoiGui.taiKhoanId());
 
-        mockMvc.perform(post("/api/moderation/reports/{id}/decision", baoCaoId)
+        // Gửi ý định mới vào báo cáo đã xử lý -> 409 BAO_CAO_DA_XU_LY
+        mockMvc.perform(post("/api/moderation/reports/{id}/decision", baoCao1)
                         .header(HttpHeaders.ORIGIN, ORIGIN)
                         .header("X-CSRF-Token", csrfKdv)
                         .header(KiemDuyetBaoCaoService.HEADER_IF_MATCH, "\"0\"")
@@ -360,7 +423,7 @@ class KiemDuyetBaoCaoInMemoryApiTests {
                         .content(ChuanHoaJson.toJsonString(Map.of(
                                 "phienBanDaDuyetDaXemId", tin.phienBanDaDuyetId().toString(),
                                 "ketLuan", "bac_bo",
-                                "lyDo", "Không đủ căn cứ vi phạm"
+                                "lyDo", "Khong du can cu vi pham"
                         ))))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.maLoi").value("BAO_CAO_DA_XU_LY"));
