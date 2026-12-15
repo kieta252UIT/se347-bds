@@ -434,6 +434,84 @@ class AuthLoginSessionAndCookieTests {
     }
 
     @Test
+    @DisplayName("cleanupRevokedOldBrowserSessionBestEffort: Phiên cũ đã thu hồi do đặt lại mật khẩu (dat_lai_mat_khau) không gọi provider local signout khi đăng nhập lại")
+    void loginWithOldCookieRevokedByPasswordResetDoesNotCallProviderSignout() {
+        UUID accountId = UUID.randomUUID();
+        UUID supabaseUserId = UUID.randomUUID();
+        String email = "reset.cleanup@example.com";
+        String password = "NewPassword#2026";
+
+        TaiKhoan account = TaiKhoan.taoNguoiDungDaXacMinh(
+                accountId,
+                supabaseUserId,
+                email,
+                "Nguyễn Đặt Lại",
+                "0911223344",
+                clock.instant()
+        );
+        taiKhoanRepository.save(account);
+        supabaseAuthPort.registerValidCredential(email, password, supabaseUserId, true, "Nguyễn Đặt Lại", "0911223344");
+
+        // 1. Đăng nhập lần 1 để có cookie trình duyệt cũ
+        MockHttpServletRequest req1 = new MockHttpServletRequest("POST", "/api/auth/login");
+        req1.setRemoteAddr("198.51.100.31");
+        ResponseEntity<DangNhapKetQua> res1 = loginController.dangNhap(req1, Map.of("email", email, "matKhau", password));
+        String oldCookie = extractCookieValueFromSetCookieHeader(
+                res1.getHeaders().get(HttpHeaders.SET_COOKIE).get(0),
+                "__Host-se214_session"
+        );
+        String oldHash = sessionLifecycleAdapter.hashSessionCookie(oldCookie);
+
+        // 2. Thu hồi toàn bộ phiên do đặt lại mật khẩu (thuHoi(..., false))
+        clock.advance(Duration.ofSeconds(10));
+        int revokedCount = phienXacThucRepository.revokeAllByTaiKhoanId(
+                accountId,
+                PhienXacThuc.LY_DO_DAT_LAI_MAT_KHAU,
+                clock.instant()
+        );
+        assertThat(revokedCount).isEqualTo(1);
+        PhienXacThuc revokedByReset = phienXacThucRepository.findByMaCookieBam(oldHash).orElseThrow();
+        assertThat(revokedByReset.isDaThuHoi()).isTrue();
+        assertThat(revokedByReset.getLyDoThuHoi()).isEqualTo(PhienXacThuc.LY_DO_DAT_LAI_MAT_KHAU);
+        assertThat(revokedByReset.isCanThuHoiProvider()).isFalse();
+
+        // 3. Mô phỏng hành vi PostgreSQL replaceBrowserSessionAndSaveNew trả về phiên đã thu hồi trước đó
+        com.realestates.backend.auth.domain.PhienXacThucRepository pgLikeRepo = new InMemoryPhienXacThucRepository() {
+            @Override
+            public Optional<PhienXacThuc> replaceBrowserSessionAndSaveNew(String oldMaCookieBam, PhienXacThuc newPhien, Instant now) {
+                phienXacThucRepository.save(newPhien);
+                return Optional.of(revokedByReset);
+            }
+
+            @Override
+            public PhienXacThuc save(PhienXacThuc phienXacThuc) {
+                return phienXacThucRepository.save(phienXacThuc);
+            }
+        };
+
+        AuthLoginService pgLikeLoginService = new AuthLoginService(
+                taiKhoanRepository,
+                pgLikeRepo,
+                supabaseAuthPort,
+                rateLimiter,
+                sessionLifecycleAdapter,
+                sessionTokenCryptoService,
+                clock
+        );
+
+        clock.advance(Duration.ofSeconds(5));
+        AuthLoginService.LoginExecutionResult res2 = pgLikeLoginService.dangNhap(
+                Map.of("email", email, "matKhau", password),
+                "198.51.100.31",
+                oldCookie
+        );
+
+        // Không được gọi provider local signout vì phiên đã bị thu hồi toàn cục khi reset mật khẩu
+        assertThat(supabaseAuthPort.locallyRevokedAccessTokens).isEmpty();
+        assertThat(res2.createdSession().conHieuLuc(account)).isTrue();
+    }
+
+    @Test
     @DisplayName("TS1-013 / AC-15.4: Chặn đăng nhập khi sai mật khẩu (401 DANG_NHAP_KHONG_HOP_LE), chưa xác minh email (403 EMAIL_CHUA_XAC_MINH, không tự gửi lại email), hoặc tài khoản bị khóa (403 TAI_KHOAN_BI_KHOA)")
     void rejectWrongPasswordUnverifiedEmailAndLockedAccountWithoutCreatingSessionOrCookies() {
         // 1. Tài khoản chưa xác minh email
