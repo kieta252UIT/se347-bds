@@ -1,0 +1,41 @@
+P5-20261215-SE347
+node --test tests/p5-session.test.mjs
+✔ TS1-015: giữ phiên qua lỗi mạng, xóa phiên khi server xác nhận 401 (860.8813ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1537.5583
+
+Exit code: 0
+npm run lint
+
+> frontend@0.0.0 lint
+> eslint .
+
+
+Exit code: 0
+npm run build
+
+> frontend@0.0.0 build
+> tsc -b && vite build
+
+vite v7.3.8 building client environment for production...
+transforming...
+✓ 237 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.79 kB │ gzip:   0.42 kB
+dist/assets/index-CE3nv8qu.css  102.92 kB │ gzip:  20.32 kB
+dist/assets/index-D0Mt90mn.js   976.70 kB │ gzip: 254.39 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 5.88s
+
+Exit code: 0

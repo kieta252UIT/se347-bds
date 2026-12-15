@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.realestates.backend.contract.P5HttpEvidence;
 import com.realestates.backend.auth.application.AuthBrowserSessionLifecyclePort;
 import com.realestates.backend.auth.domain.PhienXacThucRepository;
 import com.realestates.backend.auth.domain.TaiKhoanRepository;
@@ -99,7 +100,7 @@ class PostgreSqlKiemDuyetBaoCaoTests {
         UUID baoCao = baoCao(tin);
         UUID banSua = ht.suaTin(chu, tin.tinId(), "Bản sửa chưa công bố").phienBanHienTaiId();
 
-        mvc.perform(get(REPORTS)).andExpect(status().isUnauthorized());
+        mvc.perform(get(REPORTS)).andDo(P5HttpEvidence::record).andExpect(status().isUnauthorized());
         mvc.perform(get(REPORTS).cookie(cookie(nguoiGui))).andExpect(status().isForbidden());
         mvc.perform(get(REPORTS + "/{id}", baoCao).cookie(cookie(nguoiGui))).andExpect(status().isForbidden());
         mvc.perform(get(REPORTS).cookie(cookie(kdv)).param("trangThai", "khong_hop_le"))
@@ -161,7 +162,7 @@ class PostgreSqlKiemDuyetBaoCaoTests {
         docAnh(kdv, baoCao, anhDaDuyet).andExpect(status().isServiceUnavailable());
         ht.xoaTin(chu, tinCu.tinId());
         docAnh(kdv, baoCao, anhDaDuyet).andExpect(status().isNotFound());
-        mvc.perform(get(REPORTS + "/{id}", baoCao).cookie(cookie(kdv)))
+        mvc.perform(get(REPORTS + "/{id}", baoCao).cookie(cookie(kdv))).andDo(P5HttpEvidence::record)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.phienBanDaDuyetId").value(banDaDuyet.toString()))
                 .andExpect(jsonPath("$.phienBanDaDuyetGanNhat").value(nullValue()));
@@ -395,7 +396,7 @@ class PostgreSqlKiemDuyetBaoCaoTests {
     }
 
     private void kiemTraChiTiet(TinCho tin, UUID baoCao, String trangThaiTin) throws Exception {
-        mvc.perform(get(REPORTS + "/{id}", baoCao).cookie(cookie(kdv)))
+        mvc.perform(get(REPORTS + "/{id}", baoCao).cookie(cookie(kdv))).andDo(P5HttpEvidence::record)
                 .andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.ETAG, ht.etag(tin.tinId())))
                 .andExpect(jsonPath("$.trangThaiTin").value(trangThaiTin))
@@ -432,7 +433,7 @@ class PostgreSqlKiemDuyetBaoCaoTests {
     }
 
     private ResultActions docAnh(TaiKhoanSession tk, Object baoCao, Object anh) throws Exception {
-        return mvc.perform(get(REPORTS + "/{id}/images/{anh}/content", baoCao, anh).cookie(cookie(tk)));
+        return mvc.perform(get(REPORTS + "/{id}/images/{anh}/content", baoCao, anh).cookie(cookie(tk))).andDo(P5HttpEvidence::record);
     }
 
     private ResultActions quyetDinh(TaiKhoanSession tk, UUID baoCao, UUID ban, String ketLuan, String lyDo,
@@ -448,10 +449,77 @@ class PostgreSqlKiemDuyetBaoCaoTests {
         if (etag != null) {
             req.header(HttpHeaders.IF_MATCH, etag);
         }
-        return mvc.perform(req);
+        return mvc.perform(req).andDo(P5HttpEvidence::record);
     }
 
     private Cookie cookie(TaiKhoanSession tk) {
         return new Cookie(cookieConfig.getSessionCookieName(), tk.rawCookie());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest(name = "KV-VP-05 {0}")
+    @org.junit.jupiter.params.provider.CsvSource({
+            "a, cho_kiem_duyet, true",
+            "b, cho_kiem_duyet, false",
+            "c, da_duyet, false",
+            "d, da_duyet, true",
+            "e, bi_tu_choi, true"
+    })
+    void p5DungBanVaGoiKhiKetLuan(String ca, String trangThai, boolean viPham) throws Exception {
+        TinCho tin = ht.taoTinDaDuyet(chu, kdv);
+        UUID id = baoCao(tin);
+        UUID v2 = ht.suaTin(chu, tin.tinId(), "Nội dung bản sửa " + ca).phienBanHienTaiId();
+        UUID banXet = tin.phienBanId();
+        UUID goi = null;
+        if ("da_duyet".equals(trangThai)) {
+            var kdvKhac = ht.taoTaiKhoan(VaiTroTaiKhoan.KIEM_DUYET_VIEN);
+            ht.pheDuyet(kdvKhac, tin.tinId(), v2, "p5-duyet-" + ca, ht.etag(tin.tinId()));
+            banXet = v2;
+        } else {
+            goi = ht.taoGoi(tin.tinId(), "tam_dung_cho_duyet", null, "5 days");
+            if ("bi_tu_choi".equals(trangThai)) {
+                ht.tuChoi(kdv, tin.tinId(), v2, "p5-tu-choi", ht.etag(tin.tinId()), "Thiếu thông tin");
+            }
+        }
+        mvc.perform(get(REPORTS + "/{id}", id).cookie(cookie(kdv)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.phienBanDaDuyetGanNhat.id").value(banXet.toString()));
+        quyetDinh(kdv, id, banXet, viPham ? XAC_NHAN : BAC_BO, LY_DO, ht.etag(tin.tinId()), "p5-" + ca)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.phienBanKetLuanId").value(banXet.toString()))
+                .andExpect(jsonPath("$.trangThaiTin").value(viPham ? "bi_go_vi_pham" : trangThai));
+        assertThat(db.queryForObject("SELECT trang_thai FROM se214.bao_cao_vi_pham WHERE id = ?", String.class, id))
+                .isEqualTo(viPham ? "da_xac_nhan" : "da_bac_bo");
+        assertThat(ht.dem("SELECT count(*) FROM se214.su_kien_vi_pham WHERE tin_id = ?", tin.tinId()))
+                .isEqualTo(viPham ? 1 : 0);
+        if (goi != null) {
+            assertThat(ht.dem("""
+                    SELECT count(*) FROM se214.goi_day_tin
+                    WHERE id = ? AND trang_thai = ? AND thoi_luong_con_lai = CAST(? AS interval)
+                    """, goi, viPham ? "ket_thuc_do_go_tin" : "tam_dung_cho_duyet", viPham ? "0 days" : "5 days"))
+                    .isEqualTo(1);
+        }
+    }
+
+    @Test
+    void p5BanSuaChoVaBanMoiDuocDuyet() throws Exception {
+        TinCho tin = ht.taoTinDaDuyet(chu, kdv);
+        UUID id = baoCao(tin);
+        UUID v2 = ht.suaTin(chu, tin.tinId(), "Bản sửa mới đang chờ duyệt").phienBanHienTaiId();
+        String cu = ht.etag(tin.tinId());
+        kiemTraChiTiet(tin, id, "cho_kiem_duyet");
+        ht.pheDuyet(kdv, tin.tinId(), v2, "p5-duyet", cu);
+        String moi = ht.etag(tin.tinId());
+        assertThat(moi).isNotEqualTo(cu);
+        for (String etag : java.util.List.of(cu, moi)) {
+            quyetDinh(kdv, id, tin.phienBanId(), XAC_NHAN, LY_DO, etag, "p5-cu")
+                    .andExpect(status().is(412)).andExpect(jsonPath("$.maLoi").value("PHIEN_BAN_CU"));
+        }
+        assertThat(ht.dem("SELECT count(*) FROM se214.su_kien_vi_pham WHERE tin_id = ?", tin.tinId())).isZero();
+        mvc.perform(get(REPORTS + "/{id}", id).cookie(cookie(kdv)))
+                .andExpect(status().isOk()).andExpect(header().string(HttpHeaders.ETAG, moi))
+                .andExpect(jsonPath("$.phienBanDaDuyetGanNhat.id").value(v2.toString()))
+                .andExpect(jsonPath("$.phienBanDaDuyetGanNhat.anh[0].id").value(anhCuaBan(v2).toString()));
+        quyetDinh(kdv, id, v2, BAC_BO, LY_DO, moi, "p5-moi")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.phienBanKetLuanId").value(v2.toString()));
     }
 }
