@@ -70,6 +70,8 @@ class KiemDuyetApiTests {
     private final UUID tinId = UUID.randomUUID();
     private final UUID phienBanId = UUID.randomUUID();
     private final UUID anhId = UUID.randomUUID();
+    private final UUID tinIdKhac = UUID.randomUUID();
+    private final UUID phienBanKhacId = UUID.randomUUID();
 
     private DefaultAuthBrowserSessionLifecycleAdapter sessionLifecycleAdapter;
     private AuthSessionCookieConfig cookieConfig;
@@ -392,6 +394,39 @@ class KiemDuyetApiTests {
         assertThat(soLanGoiBanDo).isZero();
     }
 
+    @Test
+    @DisplayName("Idempotency-Key đã dùng cho tin khác trả 409 MA_Y_DINH_KHAC_NOI_DUNG, kể cả khi bản đồ gián đoạn")
+    void maYDinhXungDotKhongBiBanDoGianDoanCheMat() throws Exception {
+        Fixture kdv = taoTaiKhoan(VaiTroTaiKhoan.KIEM_DUYET_VIEN);
+        mockMvc.perform(yeuCauQuyetDinh(kdv.rawSessionCookie(), "dung-lai", "\"7\"", pheDuyet()))
+                .andExpect(status().isOk());
+        int truocGianDoan = soLanGoiBanDo;
+        banDoGianDoan = true;
+
+        mockMvc.perform(yeuCauPost(DS + "/" + tinIdKhac + "/decision", kdv.rawSessionCookie(), "dung-lai", "\"7\"",
+                        Map.of("phienBanDaXemId", phienBanKhacId.toString(), "quyetDinh", "phe_duyet")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.maLoi").value("MA_Y_DINH_KHAC_NOI_DUNG"));
+        assertThat(soLanGoiBanDo).isEqualTo(truocGianDoan);
+        assertThat(khoGia.soLanQuyetDinh).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Replay đúng nội dung khi bản đồ gián đoạn trả lại kết quả cũ, không gọi bản đồ")
+    void replayDungNoiDungKhongGoiBanDo() throws Exception {
+        Fixture kdv = taoTaiKhoan(VaiTroTaiKhoan.KIEM_DUYET_VIEN);
+        mockMvc.perform(yeuCauQuyetDinh(kdv.rawSessionCookie(), "replay-1", "\"7\"", pheDuyet()))
+                .andExpect(status().isOk());
+        int truocGianDoan = soLanGoiBanDo;
+        banDoGianDoan = true;
+
+        mockMvc.perform(yeuCauQuyetDinh(kdv.rawSessionCookie(), "replay-1", "\"7\"", pheDuyet()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.trangThai").value("da_duyet"));
+        assertThat(soLanGoiBanDo).isEqualTo(truocGianDoan);
+        assertThat(khoGia.soLanQuyetDinh).isEqualTo(1);
+    }
+
     private String duongDanTin() {
         return DS + "/" + tinId;
     }
@@ -516,6 +551,7 @@ class KiemDuyetApiTests {
 
         int soLanQuyetDinh;
         int boQuaCuoi = -1;
+        final Map<String, KetQuaYeuCauQuyetDinh> daLuu = new HashMap<>();
         String trangThaiTin = "cho_kiem_duyet";
         DuLieuQuyetDinh duLieuCuoi;
         LoaiLoiKiemDuyet loiPhaiNem;
@@ -547,6 +583,9 @@ class KiemDuyetApiTests {
 
         @Override
         public Optional<TinQuanLy> docTinCanDuyet(UUID id) {
+            if (tinIdKhac.equals(id)) {
+                return Optional.of(tin(tinIdKhac, phienBanKhacId, "Tin khác", "cho_kiem_duyet"));
+            }
             if (!tinId.equals(id)) {
                 return Optional.empty();
             }
@@ -555,11 +594,18 @@ class KiemDuyetApiTests {
 
         @Override
         public Optional<KetQuaYeuCauQuyetDinh> timYeuCauQuyetDinh(UUID taiKhoanId, String maYDinh) {
-            return Optional.empty();
+            return Optional.ofNullable(daLuu.get(taiKhoanId + "|" + maYDinh));
         }
 
         @Override
         public TinGhiKetQua quyetDinhTrongTransaction(DuLieuQuyetDinh duLieu) {
+            KetQuaYeuCauQuyetDinh daCo = daLuu.get(duLieu.nguoiDuyetId() + "|" + duLieu.maYDinh());
+            if (daCo != null) {
+                if (!daCo.duLieuBam().equals(duLieu.duLieuBam())) {
+                    throw new LoiNghiepVuKiemDuyetException(LoaiLoiKiemDuyet.XUNG_DOT_MA_Y_DINH, "Mã ý định đã dùng.");
+                }
+                return daCo.ketQua();
+            }
             if (loiPhaiNem != null) {
                 throw new LoiNghiepVuKiemDuyetException(loiPhaiNem, "Lỗi giả lập " + loiPhaiNem);
             }
@@ -568,12 +614,15 @@ class KiemDuyetApiTests {
             }
             soLanQuyetDinh++;
             duLieuCuoi = duLieu;
-            return new TinGhiKetQua(
+            TinGhiKetQua ketQua = new TinGhiKetQua(
                     duLieu.tinId(),
                     duLieu.phienBanDaXemId(),
                     duLieu.pheDuyet() ? "da_duyet" : "bi_tu_choi",
                     CAP_NHAT_HIEN_TAI + 1
             );
+            daLuu.put(duLieu.nguoiDuyetId() + "|" + duLieu.maYDinh(),
+                    new KetQuaYeuCauQuyetDinh(duLieu.duLieuBam(), ketQua));
+            return ketQua;
         }
     }
 }

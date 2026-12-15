@@ -162,7 +162,10 @@ public class KiemDuyetService {
         String duLieuBam = ChuanHoaJson.bamYeuCau("POST", duongDanQuyetDinh(tinId), yeuCauDeBam);
 
         boolean pheDuyet = QUYET_DINH_PHE_DUYET.equals(yeuCau.quyetDinh());
-        if (pheDuyet) {
+        // Mã ý định đã có kết quả lưu (replay đúng nội dung hoặc xung đột nội dung khác): để transaction trả
+        // kết quả cũ hoặc 409 MA_Y_DINH_KHAC_NOI_DUNG, không để bản đồ gián đoạn che thành 503.
+        // Kiểm tra lại dưới khóa trong transaction vẫn giữ nguyên cho request đồng thời.
+        if (pheDuyet && traCuuYeuCauQuyetDinh(nguoiDuyet.getTaiKhoanId(), maYDinh).isEmpty()) {
             xacMinhLaiToaDo(tinId, yeuCau.phienBanDaXemId(), phienBanCapNhatDaXem);
         }
         try {
