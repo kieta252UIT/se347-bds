@@ -1,5 +1,5 @@
 -- V15__phien_va_sai_lech_doi_soat.sql
--- S3-03 (Sang): phiên đối soát tự động 02:00 Asia/Ho_Chi_Minh / thủ công và từng dòng sai lệch (UC-22, AC-13.1–13.2).
+-- S3-03: phiên đối soát tự động 02:00 Asia/Ho_Chi_Minh / thủ công và từng dòng sai lệch (UC-22, AC-13.1–13.2).
 -- Theo hợp đồng S3-01 (docs/sprint-3/openapi-sprint-3.yaml); chuyển từ thiết kế V8 trên Drive, đánh số lại.
 -- Đối soát chỉ đọc và ghi kết quả, không sửa tiền ví. Lease job 02:00 dùng se214.job_lease (V2).
 

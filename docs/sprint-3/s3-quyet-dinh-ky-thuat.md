@@ -1,6 +1,6 @@
 # Nhật ký quyết định kỹ thuật Sprint 3
 
-- **Ngày chốt:** 15/12/2026. Cập nhật 14:30 và 15:10 theo review PR #58 (Khánh).
+- **Ngày chốt:** 15/12/2026. Cập nhật 14:30 và 15:10 theo review PR #58.
 - **Người chốt:** Khoa Phạm
 - **Phạm vi:** các điểm lệch giữa bộ tài liệu SE214 ngoài repo (`SE214_Documents`, bản 27–30/11), backlog Sprint 3 và repo `main` (`5cf6d45`), cùng PR #56/#57 (S3-03, S3-08) đang mở.
 
@@ -19,7 +19,7 @@ Mọi thành viên đọc bảng tóm tắt và mục **Việc cần làm** củ
 | D6 | Thứ tự tin và ví | Giữ như Sprint 2: **ví trước tin**. | Mọi luồng ghi |
 | D7 | Hợp đồng API | Theo `docs/sprint-3/openapi-sprint-3.yaml` (18 đường dẫn). Không dùng đường dẫn trong `api-specification-sprint-3.md` hay `tich-hop-frontend-sprint-3.md` ngoài repo. | Mọi task UI và API |
 | D8 | Endpoint và cơ chế ngoài phạm vi | `/verified-loss`, `verify-topup` ("Xác minh lại khoản thu"), `ETag`/`If-Match` (`428`/`412`) trên quyết định khiếu nại, và **Admin chỉnh/hạ mức thiệt hại đã xác minh (AC-13.3)** không có trong `S3-01`. Chuyển sang danh sách nợ. Muốn thêm thì phải sửa OpenAPI và DTO trước. | S3-08, S3-10, S3-19 |
-| D9 | Popup "Điều chỉnh ví" | Component dùng chung `DieuChinhViModal`, do **Khánh** làm trong **S3-08** (PR #62, đã gắn ở `UserManagementPage` và `ComplaintResolutionPage`). S3-10 (đối soát, Khoa Phạm) dùng lại. | S3-08, S3-10 |
+| D9 | Popup "Điều chỉnh ví" | Component dùng chung `DieuChinhViModal`, do thành viên phụ trách UI làm trong **S3-08** (PR #62, đã gắn ở `UserManagementPage` và `ComplaintResolutionPage`). S3-10 (đối soát, Khoa Phạm) dùng lại. | S3-08, S3-10 |
 | D10 | Bucket ảnh | Đưa cấu hình bucket riêng tư `anh-bang-chung` (commit S2-06 `6cfa85d`, chưa vào `main`) vào `main` qua PR riêng. Ảnh khiếu nại Sprint 3 (`anh_khieu_nai`) **dùng chung bucket này, khác tiền tố** (`complaints/`), để chỉ cấu hình một lần. | Supabase local, S2-06, S3-07 |
 | D11 | Mốc quá hạn 5 phút | **Quá hạn khi `thoiDiemThanhToanTaiCong > hanThanhToan`**. Thanh toán đúng lúc `hanThanhToan` vẫn trong hạn. Theo code `S3-02` và `TS3-007`. | S3-03, S3-05, S3-06 |
 | D12 | Viết hoa enum trạng thái nguồn đối soát | **Giữ nguyên hai kiểu, có chủ đích:** API JSON và cột `phien_doi_soat.trang_thai_nguon_cong` dùng **VIẾT HOA** (`SAN_SANG`…); file xuất (`NguonDoiSoatXuatJson`) dùng mã viết thường (`san_sang`…). Không sửa. | S3-10, S3-12 |
@@ -91,7 +91,7 @@ Type TypeScript: `frontend/src/types/adminFinance.ts`, `frontend/src/types/walle
 
 ### D9. Component "Điều chỉnh ví"
 
-- **Người làm:** **Khánh**, trong **S3-08** (UI Admin khiếu nại, bồi hoàn và điều chỉnh ví), đúng phạm vi backlog.
+- **Người làm:** thành viên phụ trách UI, trong **S3-08** (UI Admin khiếu nại, bồi hoàn và điều chỉnh ví), đúng phạm vi backlog.
 - **Vị trí:** `frontend/src/components/admin/DieuChinhViModal.tsx` (đã có trong PR #62).
 - **Props (`DieuChinhViModalProps`):** `accountId`, `accountEmail?`, `accountName?`, `defaultGiaoDichGocId?`, `defaultLaBuThietHai?`, `defaultReason?`, `onClose`, `onAdjusted?` (nhận `DieuChinhViResponse`).
 - **Hai chế độ:** điều chỉnh thường (`cong`/`tru`, số tiền, lý do bắt buộc) và cộng bù (cố định `cong`, `laBuThietHai = true`, gắn giao dịch gốc).
@@ -144,7 +144,7 @@ Chưa sửa: tên người phụ trách trong `s3-01-hop-dong-openapi-va-dto.md`
 | S3-05 UI nạp ví | `/api/me/wallet/deposits`. Giữ nhãn [MÔ PHỎNG] theo `ThongTinNhaCungCapCong`. |
 | S3-07 Khiếu nại (API, ảnh) | Mục 4.2. Ảnh khiếu nại dùng chung bucket `anh-bang-chung`, tiền tố `complaints/` (D10). |
 | S3-08 API bồi hoàn, điều chỉnh (PR #57) | Mục 4.3. Không `FOR UPDATE` trên giao dịch gốc. Vượt phần chưa bù trả `409` (D15). Loại bút toán theo D13. Điều chỉnh ví replay theo (Admin, `ma_y_dinh`); quyết định khiếu nại so dữ liệu băm của quyết định (D14). |
-| S3-08 UI Admin (Khánh, PR #62) | `DieuChinhViModal` theo D9. |
+| S3-08 UI Admin (PR #62) | `DieuChinhViModal` theo D9. |
 | S3-09 Kiểm thử đồng thời | Ca LO-01 → LO-07 trong `s3-03-thu-tu-khoa.md`, chạy dưới quyền `se214_runtime`. |
 | S3-10 Đối soát (API, UI) | Mục 4.4. Đường dẫn theo D7. Không làm `verify-topup` (D8). Dùng lại `DieuChinhViModal`. Giữ kiểu viết enum theo D12. |
 | S3-11 Thống kê | Đường dẫn theo D7. Doanh thu theo D13. |

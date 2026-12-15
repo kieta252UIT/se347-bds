@@ -1,5 +1,5 @@
 -- V14__nap_vi_khieu_nai_boi_hoan_va_dieu_chinh.sql
--- S3-03 (Sang): dữ liệu nạp ví (UC-10), khiếu nại giao dịch (UC-12), bồi hoàn (UC-23) và điều chỉnh ví (UC-24).
+-- S3-03: dữ liệu nạp ví (UC-10), khiếu nại giao dịch (UC-12), bồi hoàn (UC-23) và điều chỉnh ví (UC-24).
 -- Theo hợp đồng S3-01/S3-02 trong docs/sprint-3 (cổng mô phỏng có nhãn); bảng chuyển từ thiết kế V6/V7 trên Drive
 -- (05_Database/database-design-sprint-3.md), đánh số lại vì main đã có V1..V13. Không sửa dữ liệu Sprint 2.
 --
