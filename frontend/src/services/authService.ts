@@ -113,8 +113,6 @@ export const authService = {
       const result = await postAuthUnlocked<DatLaiKetQua>("/auth/password/reset", body);
       try {
         await postAuthUnlocked<void>("/auth/logout");
-        // Phiên cookie đã đóng: không giữ token CSRF cũ trong RAM, cho mọi màn gọi hàm này.
-        setCsrfToken(null);
         return { result, logoutCompleted: true };
       } catch {
         // Reset đã thành công; không retry logout vì browser có thể đã đổi phiên.

@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { authService } from "@/services/authService";
+import { setCsrfToken } from "@/services/api";
 import { toast } from "@/stores/useToastStore";
 import { EyeIcon, EyeOffIcon } from "@/components/auth/AuthIcons";
 import "@/pages/public/property-detail-page.css";
@@ -134,6 +135,7 @@ export function ChangePasswordPage() {
       if (logoutCompleted) {
         // Theo hợp đồng bảo mật phiên: đặt lại mật khẩu thu hồi toàn bộ phiên hiện có và đăng xuất cookie trình duyệt
         useAuthStore.getState().clearAuth();
+        setCsrfToken(null);
         toast.success(
           result.thongDiep ||
             "Đổi mật khẩu thành công! Vui lòng đăng nhập lại bằng mật khẩu mới.",
