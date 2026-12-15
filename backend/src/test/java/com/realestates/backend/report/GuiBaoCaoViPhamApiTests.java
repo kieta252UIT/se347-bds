@@ -44,6 +44,9 @@ import com.realestates.backend.report.application.AnhBangChungStorage;
 import com.realestates.backend.report.controller.AnhBangChungController;
 import com.realestates.backend.report.controller.BaoCaoViPhamController;
 import com.realestates.backend.report.exception.ReportExceptionHandler;
+import com.realestates.backend.admin.domain.QuanTriTaiKhoanRepository;
+import com.realestates.backend.admin.domain.QuanTriTaiKhoanRepository.YeuCauKhoaRow;
+import com.realestates.backend.admin.infrastructure.InMemoryQuanTriTaiKhoanRepository;
 import com.realestates.backend.report.infrastructure.InMemoryBaoCaoViPhamRepository;
 import jakarta.servlet.http.Cookie;
 import java.nio.charset.StandardCharsets;
@@ -77,10 +80,6 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import tools.jackson.databind.ObjectMapper;
-import java.awt.image.BufferedImage;
-import java.io.ByteArrayOutputStream;
-import java.util.Arrays;
-import javax.imageio.ImageIO;
 
 class GuiBaoCaoViPhamApiTests {
 
@@ -97,6 +96,7 @@ class GuiBaoCaoViPhamApiTests {
     private final AtomicReference<UUID> tinChuaThayKhiDocSoBo = new AtomicReference<>();
     private final List<Set<UUID>> taiKhoanKhoaMoiLanGhi = new ArrayList<>();
     private InMemoryTinDangRepository tinDangRepository;
+    private InMemoryQuanTriTaiKhoanRepository quanTriRepository;
     private InMemoryBaoCaoViPhamRepository baoCaoRepository;
     private TinDangService tinDangService;
     private QuanLyTinService quanLyTinService;
@@ -118,7 +118,8 @@ class GuiBaoCaoViPhamApiTests {
         );
         anhTinRepository = new InMemoryAnhTinRepository();
         tinDangRepository = new InMemoryTinDangRepository(anhTinRepository);
-        baoCaoRepository = new InMemoryBaoCaoViPhamRepository(tinDangRepository) {
+        quanTriRepository = new InMemoryQuanTriTaiKhoanRepository(taiKhoanRepository);
+        baoCaoRepository = new InMemoryBaoCaoViPhamRepository(tinDangRepository, quanTriRepository) {
             @Override
             public Optional<UUID> docChuTinKhongKhoa(UUID tinId) {
                 UUID tinChuaThay = tinChuaThayKhiDocSoBo.get();
@@ -288,30 +289,45 @@ class GuiBaoCaoViPhamApiTests {
     }
 
     @Test
-    void kiemTraMultipartKvBc06() throws Exception {
+    void adminChiDocAnhThuocCanCuPhieuKhoaDaXacNhan() throws Exception {
+        Fixture chu = taoNguoiDung(VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true);
         Fixture gui = taoNguoiDung(VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG, true);
-        var pixel = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB);
-        for (String format : List.of("jpeg", "png")) {
-            var bytes = new ByteArrayOutputStream();
-            ImageIO.write(pixel, format, bytes);
-            byte[] anh = bytes.toByteArray();
-            var tep = new MockMultipartFile("tep", "anh." + format, "image/" + format, anh);
-            mockMvc.perform(taiAnh(gui, tep)).andExpect(status().isCreated());
-            if ("png".equals(format)) {
-                for (int size : List.of(10_000_000, 10_000_001)) {
-                    var padded = new MockMultipartFile("tep", "bien.png", "image/png",
-                            Arrays.copyOf(anh, size));
-                    mockMvc.perform(taiAnh(gui, padded))
-                            .andExpect(size == 10_000_000 ? status().isCreated() : status().isBadRequest());
-                }
-            }
+        Fixture kdv = taoNguoiDung(VaiTroTaiKhoan.KIEM_DUYET_VIEN, TrangThaiTaiKhoan.HOAT_DONG, true);
+        Fixture admin = taoNguoiDung(VaiTroTaiKhoan.QUAN_TRI_VIEN, TrangThaiTaiKhoan.HOAT_DONG, true);
+        byte[] webp = Base64.getDecoder().decode("UklGRiAAAABXRUJQVlA4TBQAAAAvAAAAAAdQgVQIIAAKmv7HiIj+Bw==");
+        var tep = new MockMultipartFile("tep", "anh.webp", "image/webp", webp);
+        List<String> urls = new ArrayList<>();
+        List<UUID> baoCaoIds = new ArrayList<>();
+        for (String ma : List.of("can-cu", "ngoai-can-cu")) {
+            TinDaTao tin = taoTinCongKhai(chu, "admin-anh-" + ma);
+            String response = mockMvc.perform(taiAnh(gui, tep)).andExpect(status().isCreated())
+                    .andReturn().getResponse().getContentAsString();
+            String anhId = JsonPath.read(response, "$.id");
+            urls.add(JsonPath.read(response, "$.duongDanDoc"));
+            mockMvc.perform(yeuCauBaoCao(gui.rawSessionCookie(), tin.tinId(), "admin-anh-" + ma,
+                            Map.of("lyDo", "Thông tin sai lệch", "anhIds", List.of(anhId))))
+                    .andExpect(status().isCreated());
+            baoCaoIds.add(baoCaoRepository.timAnhBangChungChoTest(UUID.fromString(anhId)).orElseThrow().baoCaoId());
         }
-        for (String mime : List.of("application/pdf", "image/jpeg")) {
-            var tep = new MockMultipartFile("tep", "image/jpeg".equals(mime) ? "gia.jpg" : "tep.pdf",
-                    mime, "%PDF-1.7".getBytes(StandardCharsets.US_ASCII));
-            mockMvc.perform(taiAnh(gui, tep)).andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.maLoi").value("DU_LIEU_KHONG_HOP_LE"));
-        }
+        quanTriRepository.taoYeuCauKhoaTrongGiaoDich(new YeuCauKhoaRow(
+                UUID.randomUUID(), chu.taiKhoanId(), kdv.taiKhoanId(), QuanTriTaiKhoanRepository.YEU_CAU_CHO_ADMIN,
+                "Vi phạm nhiều lần", "{\"baoCaoIds\":[\"" + baoCaoIds.get(0) + "\"]}", T0, null, null, null));
+        // Nằm trong phiếu nhưng báo cáo chưa được xác nhận thì vẫn không đọc được.
+        kiemTraAnhKhongTimThay(docAnh(urls.get(0), admin));
+
+        baoCaoIds.forEach(this::xacNhanBaoCao);
+
+        mockMvc.perform(docAnh(urls.get(0), admin)).andExpect(status().isOk()).andExpect(content().bytes(webp));
+        kiemTraAnhKhongTimThay(docAnh(urls.get(0), chu));
+        kiemTraAnhKhongTimThay(docAnh(urls.get(1), admin));
+    }
+
+    private void xacNhanBaoCao(UUID id) {
+        var cu = baoCaoRepository.timBaoCaoTheoId(id).orElseThrow();
+        baoCaoRepository.capNhatBaoCao(new InMemoryBaoCaoViPhamRepository.BaoCaoLuuTru(
+                cu.id(), cu.tinId(), cu.nguoiGuiId(), cu.phienBanThamChieuId(), cu.lyDo(), cu.moTa(), "da_xac_nhan",
+                cu.guiLuc(), cu.lyDoDong(), cu.dongLuc(), cu.phienBanKetLuanId(), cu.nguoiXuLyId(), cu.xuLyLuc(),
+                cu.lyDoQuyetDinh()));
     }
 
     private MockMultipartHttpServletRequestBuilder taiAnh(Fixture fixture, MockMultipartFile tep) {

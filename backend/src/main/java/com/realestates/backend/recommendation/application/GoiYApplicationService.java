@@ -49,8 +49,8 @@ public class GoiYApplicationService {
     private final CurrentPermissionAndCsrfService permissionAndCsrfService;
     private final KiemTraTinChoGoiYPort kiemTraTinPort;
     private final DiemGoiYRepository diemGoiYRepository;
-    private final TrangThaiJobGoiYPort trangThaiJobPort;
     private final JobLeaseRepository jobLeaseRepository;
+    private final TrangThaiJobGoiYPort trangThaiJobPort;
     private final ThuatToanTinhDiemGoiY thuatToanTinhDiem;
     private final Clock clock;
     private final Random random;
@@ -60,15 +60,15 @@ public class GoiYApplicationService {
             CurrentPermissionAndCsrfService permissionAndCsrfService,
             KiemTraTinChoGoiYPort kiemTraTinPort,
             DiemGoiYRepository diemGoiYRepository,
-            @Autowired(required = false) TrangThaiJobGoiYPort trangThaiJobPort,
-            @Autowired(required = false) JobLeaseRepository jobLeaseRepository
+            @Autowired(required = false) JobLeaseRepository jobLeaseRepository,
+            @Autowired(required = false) TrangThaiJobGoiYPort trangThaiJobPort
     ) {
         this(
                 permissionAndCsrfService,
                 kiemTraTinPort,
                 diemGoiYRepository,
-                trangThaiJobPort,
                 jobLeaseRepository,
+                trangThaiJobPort,
                 new ThuatToanTinhDiemGoiY(),
                 Clock.systemUTC(),
                 new Random()
@@ -78,10 +78,18 @@ public class GoiYApplicationService {
     public GoiYApplicationService(
             CurrentPermissionAndCsrfService permissionAndCsrfService,
             KiemTraTinChoGoiYPort kiemTraTinPort,
+            DiemGoiYRepository diemGoiYRepository
+    ) {
+        this(permissionAndCsrfService, kiemTraTinPort, diemGoiYRepository, (JobLeaseRepository) null, null);
+    }
+
+    public GoiYApplicationService(
+            CurrentPermissionAndCsrfService permissionAndCsrfService,
+            KiemTraTinChoGoiYPort kiemTraTinPort,
             DiemGoiYRepository diemGoiYRepository,
             JobLeaseRepository jobLeaseRepository
     ) {
-        this(permissionAndCsrfService, kiemTraTinPort, diemGoiYRepository, null, jobLeaseRepository);
+        this(permissionAndCsrfService, kiemTraTinPort, diemGoiYRepository, jobLeaseRepository, null);
     }
 
     public GoiYApplicationService(
@@ -90,15 +98,7 @@ public class GoiYApplicationService {
             DiemGoiYRepository diemGoiYRepository,
             TrangThaiJobGoiYPort trangThaiJobPort
     ) {
-        this(permissionAndCsrfService, kiemTraTinPort, diemGoiYRepository, trangThaiJobPort, null);
-    }
-
-    public GoiYApplicationService(
-            CurrentPermissionAndCsrfService permissionAndCsrfService,
-            KiemTraTinChoGoiYPort kiemTraTinPort,
-            DiemGoiYRepository diemGoiYRepository
-    ) {
-        this(permissionAndCsrfService, kiemTraTinPort, diemGoiYRepository, (TrangThaiJobGoiYPort) null);
+        this(permissionAndCsrfService, kiemTraTinPort, diemGoiYRepository, null, trangThaiJobPort);
     }
 
     public GoiYApplicationService(
@@ -116,24 +116,13 @@ public class GoiYApplicationService {
             CurrentPermissionAndCsrfService permissionAndCsrfService,
             KiemTraTinChoGoiYPort kiemTraTinPort,
             DiemGoiYRepository diemGoiYRepository,
-            TrangThaiJobGoiYPort trangThaiJobPort,
-            ThuatToanTinhDiemGoiY thuatToanTinhDiem,
-            Clock clock,
-            Random random
-    ) {
-        this(permissionAndCsrfService, kiemTraTinPort, diemGoiYRepository, trangThaiJobPort, null, thuatToanTinhDiem, clock, random);
-    }
-
-    public GoiYApplicationService(
-            CurrentPermissionAndCsrfService permissionAndCsrfService,
-            KiemTraTinChoGoiYPort kiemTraTinPort,
-            DiemGoiYRepository diemGoiYRepository,
             JobLeaseRepository jobLeaseRepository,
             ThuatToanTinhDiemGoiY thuatToanTinhDiem,
             Clock clock,
             Random random
     ) {
-        this(permissionAndCsrfService, kiemTraTinPort, diemGoiYRepository, null, jobLeaseRepository, thuatToanTinhDiem, clock, random);
+        this(permissionAndCsrfService, kiemTraTinPort, diemGoiYRepository, jobLeaseRepository, null,
+                thuatToanTinhDiem, clock, random);
     }
 
     public GoiYApplicationService(
@@ -141,7 +130,20 @@ public class GoiYApplicationService {
             KiemTraTinChoGoiYPort kiemTraTinPort,
             DiemGoiYRepository diemGoiYRepository,
             TrangThaiJobGoiYPort trangThaiJobPort,
+            ThuatToanTinhDiemGoiY thuatToanTinhDiem,
+            Clock clock,
+            Random random
+    ) {
+        this(permissionAndCsrfService, kiemTraTinPort, diemGoiYRepository, null, trangThaiJobPort,
+                thuatToanTinhDiem, clock, random);
+    }
+
+    public GoiYApplicationService(
+            CurrentPermissionAndCsrfService permissionAndCsrfService,
+            KiemTraTinChoGoiYPort kiemTraTinPort,
+            DiemGoiYRepository diemGoiYRepository,
             JobLeaseRepository jobLeaseRepository,
+            TrangThaiJobGoiYPort trangThaiJobPort,
             ThuatToanTinhDiemGoiY thuatToanTinhDiem,
             Clock clock,
             Random random
@@ -149,8 +151,8 @@ public class GoiYApplicationService {
         this.permissionAndCsrfService = Objects.requireNonNull(permissionAndCsrfService, "permissionAndCsrfService không được null");
         this.kiemTraTinPort = Objects.requireNonNull(kiemTraTinPort, "kiemTraTinPort không được null");
         this.diemGoiYRepository = Objects.requireNonNull(diemGoiYRepository, "diemGoiYRepository không được null");
-        this.trangThaiJobPort = trangThaiJobPort;
         this.jobLeaseRepository = jobLeaseRepository;
+        this.trangThaiJobPort = trangThaiJobPort;
         this.thuatToanTinhDiem = Objects.requireNonNull(thuatToanTinhDiem, "thuatToanTinhDiem không được null");
         this.clock = Objects.requireNonNull(clock, "clock không được null");
         this.random = Objects.requireNonNull(random, "random không được null");
@@ -189,13 +191,20 @@ public class GoiYApplicationService {
                 ? new TieuChiGoiY(null, null, null, null, null)
                 : new TieuChiGoiY(query.loaiBds(), query.loaiGiaoDich(), query.giaMin(), query.giaMax(), query.khuVuc());
 
-        // 5. Truy vấn danh sách tin công khai hợp lệ (BR-01)
-        List<ThongTinTinGoiY> danhSachTinCongKhai = kiemTraTinPort.layDanhSachTinCongKhaiHopLe(tieuChi, now);
+        // 5. Lấy toàn bộ ứng viên thỏa BR-01 kèm cờ tài trợ trong cùng một truy vấn (tránh mất/trùng tin khi gói đổi trạng thái)
+        List<ThongTinTinGoiY> danhSachUngVien = kiemTraTinPort.layDanhSachUngVienBR01KemCoTaiTro(tieuChi, now);
+        List<ThongTinTinGoiY> ungVienHopLe = danhSachUngVien == null
+                ? List.of()
+                : danhSachUngVien.stream()
+                        .filter(t -> t != null && t.tinId() != null && t.hopLeCongKhaiBR01())
+                        .toList();
 
-        // BR-06: Loại bỏ các tin có gói tài trợ đang hiệu lực khỏi danh sách gợi ý tự nhiên
-        List<ThongTinTinGoiY> danhSachTuNhienHopLe = danhSachTinCongKhai.stream()
+        // BR-06: Phân loại tách biệt hai tập không giao nhau từ cùng kết quả truy vấn trước khi xếp hạng và lấy mẫu
+        List<ThongTinTinGoiY> danhSachTuNhienHopLe = ungVienHopLe.stream()
                 .filter(t -> !t.coGoiTaiTroHieuLuc())
-                .filter(ThongTinTinGoiY::hopLeCongKhaiBR01)
+                .toList();
+        List<ThongTinTinGoiY> danhSachTaiTroHopLe = ungVienHopLe.stream()
+                .filter(ThongTinTinGoiY::coGoiTaiTroHieuLuc)
                 .toList();
 
         // 6. Xếp hạng danh sách gợi ý tự nhiên
@@ -208,8 +217,8 @@ public class GoiYApplicationService {
                 limit
         );
 
-        // 7. Truy vấn khu vực Được tài trợ riêng biệt (BR-06: Ngẫu nhiên tối đa 5 tin)
-        List<TinGoiYItemDto> danhSachTaiTro = layKhuVucDuocTaiTro(tieuChi, toaDoApDung, now);
+        // 7. Lấy mẫu khu vực Được tài trợ từ cùng ảnh chụp (BR-06: Ngẫu nhiên tối đa 5 tin)
+        List<TinGoiYItemDto> danhSachTaiTro = chonNgauNhienKhuVucDuocTaiTro(danhSachTaiTroHopLe, toaDoApDung);
 
         return new GoiYResponse(
                 danhSachTuNhien,
@@ -279,21 +288,28 @@ public class GoiYApplicationService {
 
         // Nếu là người dùng có danh tính: kiểm tra trạng thái job và điểm nền
         if (taiKhoanId != null) {
+            boolean localFallback = trangThaiJobPort != null && trangThaiJobPort.isDangKichHoatFallback();
+            Instant localFailedAt = localFallback ? trangThaiJobPort.getThoiDiemLoiGanNhat() : null;
+            if (jobLeaseRepository == null && localFallback) {
+                return xepHangTuNhienGanTruoc(danhSachHopLe, toaDoApDung, now, limit);
+            }
             Map<UUID, BigDecimal> mapDiemNenTam;
             try {
-                if (trangThaiJobPort != null && trangThaiJobPort.isDangKichHoatFallback()) {
-                    return xepHangTuNhienGanTruoc(danhSachHopLe, toaDoApDung, now, limit);
-                }
                 if (jobLeaseRepository != null) {
                     String jobName = JobTinhDiemGoiYNenService.TEN_JOB;
                     Optional<Instant> checkpoint = jobLeaseRepository.findLastProcessedAt(jobName);
                     Optional<Instant> failure = jobLeaseRepository.findLastFailedAt(jobName);
+                    boolean localFallbackStillActive = localFallback
+                            && (checkpoint.isEmpty() || localFailedAt == null || !checkpoint.get().isAfter(localFailedAt));
                     boolean staleCheckpoint = checkpoint
-                            .filter(value -> !value.isBefore(now.minus(Duration.ofMinutes(10))))
+                            .filter(value -> !value.isBefore(now.minus(Duration.ofMinutes(5))))
                             .isEmpty();
                     boolean jobFailedAfterLastSuccess = failure.isPresent()
                             && (checkpoint.isEmpty() || failure.get().isAfter(checkpoint.get()));
-                    if (staleCheckpoint || jobFailedAfterLastSuccess || jobLeaseRepository.isFallbackActive(jobName)) {
+                    if (localFallbackStillActive
+                            || staleCheckpoint
+                            || jobFailedAfterLastSuccess
+                            || jobLeaseRepository.isFallbackActive(jobName)) {
                         return xepHangTuNhienGanTruoc(danhSachHopLe, toaDoApDung, now, limit);
                     }
                 }
@@ -365,18 +381,7 @@ public class GoiYApplicationService {
                 .toList();
     }
 
-    private List<TinGoiYItemDto> layKhuVucDuocTaiTro(TieuChiGoiY tieuChi, ViTriToaDo toaDoApDung, Instant now) {
-        List<ThongTinTinGoiY> danhSachTaiTro = kiemTraTinPort.layDanhSachTinTaiTroHopLe(tieuChi, now);
-        if (danhSachTaiTro.isEmpty()) {
-            return Collections.emptyList();
-        }
-
-        // BR-01: Lọc tại thời điểm đọc chỉ giữ tin thỏa BR-01 và có gói đang hoạt động
-        List<ThongTinTinGoiY> danhSachHopLe = danhSachTaiTro.stream()
-                .filter(ThongTinTinGoiY::hopLeCongKhaiBR01)
-                .filter(ThongTinTinGoiY::coGoiTaiTroHieuLuc)
-                .toList();
-
+    private List<TinGoiYItemDto> chonNgauNhienKhuVucDuocTaiTro(List<ThongTinTinGoiY> danhSachHopLe, ViTriToaDo toaDoApDung) {
         if (danhSachHopLe.isEmpty()) {
             return Collections.emptyList();
         }

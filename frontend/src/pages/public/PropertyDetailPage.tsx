@@ -170,17 +170,9 @@ function formatDateTimeVi(isoString: string): string {
 
 export function PropertyDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const location = useLocation();
   const navigate = useNavigate();
+  const location = useLocation();
   const { isAuthenticated, isUser, user } = useAuth();
-
-  const statePreview = (
-    location.state as { previewMyListing?: MyListingItem } | null
-  )?.previewMyListing;
-  const matchedMyListing =
-    statePreview && String(statePreview.id) === String(id)
-      ? statePreview
-      : undefined;
 
   const [listing, setListing] = useState<TinCongKhaiDto | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -189,8 +181,13 @@ export function PropertyDetailPage() {
   const [activeImageIdx, setActiveImageIdx] = useState<number>(0);
   const [isLightboxOpen, setIsLightboxOpen] = useState<boolean>(false);
   const [isFavorite, setIsFavorite] = useState<boolean>(false);
+  const [dangTaiYeuThich, setDangTaiYeuThich] = useState(false);
+  const [loiYeuThich, setLoiYeuThich] = useState(false);
+  const [luotTaiYeuThich, setLuotTaiYeuThich] = useState(0);
   const [isTogglingFav, setIsTogglingFav] = useState<boolean>(false);
   const [copiedPhone, setCopiedPhone] = useState<boolean>(false);
+  // Ảnh thu nhỏ và khung bản đồ chờ ảnh chính tải xong để không tranh băng thông với nó (NFR-02).
+  const [anhChinhDaTai, setAnhChinhDaTai] = useState<boolean>(false);
 
   useEffect(() => {
     if (!id) {
@@ -204,6 +201,7 @@ export function PropertyDetailPage() {
     setNotFound(false);
     setErrorMsg(null);
     setActiveImageIdx(0);
+    setAnhChinhDaTai(false);
 
     searchService
       .getPublicListingDetail(id)
@@ -226,10 +224,18 @@ export function PropertyDetailPage() {
       })
       .catch((err: unknown) => {
         if (!active) return;
-        const status = (err as { response?: { status?: number } })?.response
-          ?.status;
+        // api.ts trả lỗi đã chuẩn hóa: mã HTTP nằm ở err.status.
+        const status = (err as { status?: number })?.status;
 
-        // Giữ preview được truyền từ trang quản lý tin của chính người dùng.
+        // 1. Kiểm tra nếu người dùng bấm xem từ trang Quản lý tin đăng cá nhân (/quan-ly-tin)
+        const statePreview = (
+          location.state as { previewMyListing?: MyListingItem } | null
+        )?.previewMyListing;
+        const matchedMyListing =
+          statePreview && String(statePreview.id) === String(id)
+            ? statePreview
+            : undefined;
+
         if (matchedMyListing) {
           setListing(
             buildTinFromMyListing(matchedMyListing, {
@@ -241,7 +247,7 @@ export function PropertyDetailPage() {
           return;
         }
 
-        // Nếu là ID số của dữ liệu mẫu minh họa khi xem demo
+        // 2. Nếu là ID số của dữ liệu mẫu minh họa khi xem demo
         if (/^\d+$/.test(id)) {
           const demo = buildDemoTinCongKhai(Number(id));
           if (demo) {
@@ -264,20 +270,15 @@ export function PropertyDetailPage() {
     return () => {
       active = false;
     };
-  }, [
-    id,
-    isAuthenticated,
-    isUser,
-    matchedMyListing,
-    user?.emailDaXacMinh,
-    user?.hoTen,
-    user?.soDienThoai,
-  ]);
+  }, [id, isAuthenticated, isUser, location.state, user?.emailDaXacMinh, user?.hoTen, user?.soDienThoai]);
 
   // Kiểm tra trạng thái đã lưu trong danh sách yêu thích (đọc đủ các trang ngoài 50 mục đầu - M14)
   useEffect(() => {
     if (!isAuthenticated || !id || /^\d+$/.test(id)) return;
     let active = true;
+    setIsFavorite(false);
+    setLoiYeuThich(false);
+    setDangTaiYeuThich(true);
     favoriteService
       .getAllFavoriteIds()
       .then((favoriteIds) => {
@@ -285,12 +286,15 @@ export function PropertyDetailPage() {
         setIsFavorite(favoriteIds.includes(id));
       })
       .catch(() => {
-        // Bỏ qua lỗi phụ
+        if (active) setLoiYeuThich(true);
+      })
+      .finally(() => {
+        if (active) setDangTaiYeuThich(false);
       });
     return () => {
       active = false;
     };
-  }, [isAuthenticated, id]);
+  }, [isAuthenticated, id, luotTaiYeuThich]);
 
   const images = useMemo(() => {
     if (!listing?.noiDung?.anh || listing.noiDung.anh.length === 0) {
@@ -484,7 +488,9 @@ export function PropertyDetailPage() {
             src={activeImage.duongDanDoc}
             alt={`${noiDung.tieuDe} - Ảnh ${activeImageIdx + 1}`}
             className="pdp-main-image"
-            loading="lazy"
+            fetchPriority="high"
+            onLoad={() => setAnhChinhDaTai(true)}
+            onError={() => setAnhChinhDaTai(true)}
           />
 
           <div className="pdp-gallery-badges">
@@ -549,11 +555,13 @@ export function PropertyDetailPage() {
                 aria-label={`Xem ảnh ${idx + 1}`}
                 aria-selected={idx === activeImageIdx}
               >
-                <img
-                  src={img.duongDanDoc}
-                  alt={`Ảnh thu nhỏ ${idx + 1}`}
-                  loading="lazy"
-                />
+                {anhChinhDaTai && (
+                  <img
+                    src={img.duongDanDoc}
+                    alt={`Ảnh thu nhỏ ${idx + 1}`}
+                    loading="lazy"
+                  />
+                )}
               </button>
             ))}
           </div>
@@ -683,11 +691,15 @@ export function PropertyDetailPage() {
               title="Bản đồ vị trí bất động sản"
               className="pdp-map-frame"
               loading="lazy"
-              src={`https://www.openstreetmap.org/export/embed.html?bbox=${
-                lngNum - 0.008
-              }%2C${latNum - 0.006}%2C${lngNum + 0.008}%2C${
-                latNum + 0.006
-              }&layer=mapnik&marker=${latNum}%2C${lngNum}`}
+              src={
+                anhChinhDaTai || images.length === 0
+                  ? `https://www.openstreetmap.org/export/embed.html?bbox=${
+                      lngNum - 0.008
+                    }%2C${latNum - 0.006}%2C${lngNum + 0.008}%2C${
+                      latNum + 0.006
+                    }&layer=mapnik&marker=${latNum}%2C${lngNum}`
+                  : undefined
+              }
             />
           </section>
         </div>
@@ -760,7 +772,7 @@ export function PropertyDetailPage() {
                   isFavorite ? "favorited" : ""
                 }`}
                 onClick={handleToggleFavorite}
-                disabled={isTogglingFav}
+                disabled={isTogglingFav || dangTaiYeuThich || loiYeuThich}
                 aria-pressed={isFavorite}
               >
                 <svg
@@ -780,7 +792,13 @@ export function PropertyDetailPage() {
                   ? "Đã lưu vào tin yêu thích (Bỏ lưu)"
                   : "Lưu vào danh sách yêu thích"}
               </button>
-              {(!isAuthenticated || isUser) && !matchedMyListing && !/^\d+$/.test(String(listing.id)) && (
+              {loiYeuThich && (
+                <p role="alert">
+                  Chưa đọc được danh sách tin đã lưu.{" "}
+                  <button type="button" onClick={() => setLuotTaiYeuThich((luot) => luot + 1)}>Thử lại</button>
+                </p>
+              )}
+              {(!isAuthenticated || isUser) && !/^\d+$/.test(String(listing.id)) && (
                 <ReportListingModal
                   key={`${listing.id}:${user?.id ?? "guest"}`}
                   listingId={String(listing.id)}

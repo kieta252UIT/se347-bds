@@ -70,6 +70,8 @@ class KiemDuyetApiTests {
     private final UUID tinId = UUID.randomUUID();
     private final UUID phienBanId = UUID.randomUUID();
     private final UUID anhId = UUID.randomUUID();
+    private final UUID tinIdKhac = UUID.randomUUID();
+    private final UUID phienBanKhacId = UUID.randomUUID();
 
     private DefaultAuthBrowserSessionLifecycleAdapter sessionLifecycleAdapter;
     private AuthSessionCookieConfig cookieConfig;
@@ -77,6 +79,9 @@ class KiemDuyetApiTests {
     private InMemoryPhienXacThucRepository phienXacThucRepository;
     private KhoGia khoGia;
     private MockMvc mockMvc;
+    private boolean banDoHopLe = true;
+    private boolean banDoGianDoan;
+    private int soLanGoiBanDo;
 
     @BeforeEach
     void setUp() {
@@ -94,6 +99,13 @@ class KiemDuyetApiTests {
         KiemDuyetService kiemDuyetService = new KiemDuyetService(
                 permissionAndCsrfService,
                 khoGia,
+                (viDo, kinhDo, diaChi, khuVuc) -> {
+                    soLanGoiBanDo++;
+                    if (banDoGianDoan) {
+                        throw new IllegalStateException("bản đồ lỗi giả lập");
+                    }
+                    return banDoHopLe;
+                },
                 Clock.fixed(GOC, ZoneOffset.UTC)
         );
         mockMvc = MockMvcBuilders.standaloneSetup(new KiemDuyetController(kiemDuyetService, cookieConfig))
@@ -275,6 +287,31 @@ class KiemDuyetApiTests {
     }
 
     @Test
+    @DisplayName("N17/BR-03: phê duyệt kiểm lại tọa độ qua bản đồ; chưa xác minh 400, bản đồ lỗi 503, từ chối không gọi bản đồ")
+    void pheDuyetKiemLaiToaDo() throws Exception {
+        Fixture kdv = taoTaiKhoan(VaiTroTaiKhoan.KIEM_DUYET_VIEN);
+
+        banDoHopLe = false;
+        mockMvc.perform(yeuCauQuyetDinh(kdv.rawSessionCookie(), "map-1", "\"7\"", pheDuyet()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.maLoi").value("DU_LIEU_KHONG_HOP_LE"))
+                .andExpect(jsonPath("$.truongLoi[0].truong").value("viDo"));
+
+        banDoHopLe = true;
+        banDoGianDoan = true;
+        mockMvc.perform(yeuCauQuyetDinh(kdv.rawSessionCookie(), "map-2", "\"7\"", pheDuyet()))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.maLoi").value("TAM_GIAN_DOAN"));
+        assertThat(khoGia.soLanQuyetDinh).isZero();
+
+        int truocKhiTuChoi = soLanGoiBanDo;
+        mockMvc.perform(yeuCauQuyetDinh(kdv.rawSessionCookie(), "map-3", "\"7\"",
+                        Map.of("phienBanDaXemId", phienBanId.toString(), "quyetDinh", "tu_choi", "lyDo", "Sai vị trí")))
+                .andExpect(status().isOk());
+        assertThat(soLanGoiBanDo).isEqualTo(truocKhiTuChoi);
+    }
+
+    @Test
     @DisplayName("QuyetDinhRequest: trường lạ/tự khai bị chặn 400; thiếu phienBanDaXemId/quyetDinh 400; lyDo bắt buộc khi tu_choi")
     void quyetDinhKiemTraThan() throws Exception {
         Fixture kdv = taoTaiKhoan(VaiTroTaiKhoan.KIEM_DUYET_VIEN);
@@ -344,6 +381,51 @@ class KiemDuyetApiTests {
     }
 
     // ---------------------------------------------------------------- tiện ích
+
+    @Test
+    @DisplayName("BR-03: ETag cũ trả 412 PHIEN_BAN_CU và không gọi bản đồ, kể cả khi bản đồ gián đoạn")
+    void etagCuKhongGoiBanDo() throws Exception {
+        Fixture kdv = taoTaiKhoan(VaiTroTaiKhoan.KIEM_DUYET_VIEN);
+        banDoGianDoan = true;
+
+        mockMvc.perform(yeuCauQuyetDinh(kdv.rawSessionCookie(), "k-etag-cu", "\"3\"", pheDuyet()))
+                .andExpect(status().isPreconditionFailed())
+                .andExpect(jsonPath("$.maLoi").value("PHIEN_BAN_CU"));
+        assertThat(soLanGoiBanDo).isZero();
+    }
+
+    @Test
+    @DisplayName("Idempotency-Key đã dùng cho tin khác trả 409 MA_Y_DINH_KHAC_NOI_DUNG, kể cả khi bản đồ gián đoạn")
+    void maYDinhXungDotKhongBiBanDoGianDoanCheMat() throws Exception {
+        Fixture kdv = taoTaiKhoan(VaiTroTaiKhoan.KIEM_DUYET_VIEN);
+        mockMvc.perform(yeuCauQuyetDinh(kdv.rawSessionCookie(), "dung-lai", "\"7\"", pheDuyet()))
+                .andExpect(status().isOk());
+        int truocGianDoan = soLanGoiBanDo;
+        banDoGianDoan = true;
+
+        mockMvc.perform(yeuCauPost(DS + "/" + tinIdKhac + "/decision", kdv.rawSessionCookie(), "dung-lai", "\"7\"",
+                        Map.of("phienBanDaXemId", phienBanKhacId.toString(), "quyetDinh", "phe_duyet")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.maLoi").value("MA_Y_DINH_KHAC_NOI_DUNG"));
+        assertThat(soLanGoiBanDo).isEqualTo(truocGianDoan);
+        assertThat(khoGia.soLanQuyetDinh).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Replay đúng nội dung khi bản đồ gián đoạn trả lại kết quả cũ, không gọi bản đồ")
+    void replayDungNoiDungKhongGoiBanDo() throws Exception {
+        Fixture kdv = taoTaiKhoan(VaiTroTaiKhoan.KIEM_DUYET_VIEN);
+        mockMvc.perform(yeuCauQuyetDinh(kdv.rawSessionCookie(), "replay-1", "\"7\"", pheDuyet()))
+                .andExpect(status().isOk());
+        int truocGianDoan = soLanGoiBanDo;
+        banDoGianDoan = true;
+
+        mockMvc.perform(yeuCauQuyetDinh(kdv.rawSessionCookie(), "replay-1", "\"7\"", pheDuyet()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.trangThai").value("da_duyet"));
+        assertThat(soLanGoiBanDo).isEqualTo(truocGianDoan);
+        assertThat(khoGia.soLanQuyetDinh).isEqualTo(1);
+    }
 
     private String duongDanTin() {
         return DS + "/" + tinId;
@@ -469,6 +551,7 @@ class KiemDuyetApiTests {
 
         int soLanQuyetDinh;
         int boQuaCuoi = -1;
+        final Map<String, KetQuaYeuCauQuyetDinh> daLuu = new HashMap<>();
         String trangThaiTin = "cho_kiem_duyet";
         DuLieuQuyetDinh duLieuCuoi;
         LoaiLoiKiemDuyet loiPhaiNem;
@@ -500,6 +583,9 @@ class KiemDuyetApiTests {
 
         @Override
         public Optional<TinQuanLy> docTinCanDuyet(UUID id) {
+            if (tinIdKhac.equals(id)) {
+                return Optional.of(tin(tinIdKhac, phienBanKhacId, "Tin khác", "cho_kiem_duyet"));
+            }
             if (!tinId.equals(id)) {
                 return Optional.empty();
             }
@@ -508,11 +594,18 @@ class KiemDuyetApiTests {
 
         @Override
         public Optional<KetQuaYeuCauQuyetDinh> timYeuCauQuyetDinh(UUID taiKhoanId, String maYDinh) {
-            return Optional.empty();
+            return Optional.ofNullable(daLuu.get(taiKhoanId + "|" + maYDinh));
         }
 
         @Override
         public TinGhiKetQua quyetDinhTrongTransaction(DuLieuQuyetDinh duLieu) {
+            KetQuaYeuCauQuyetDinh daCo = daLuu.get(duLieu.nguoiDuyetId() + "|" + duLieu.maYDinh());
+            if (daCo != null) {
+                if (!daCo.duLieuBam().equals(duLieu.duLieuBam())) {
+                    throw new LoiNghiepVuKiemDuyetException(LoaiLoiKiemDuyet.XUNG_DOT_MA_Y_DINH, "Mã ý định đã dùng.");
+                }
+                return daCo.ketQua();
+            }
             if (loiPhaiNem != null) {
                 throw new LoiNghiepVuKiemDuyetException(loiPhaiNem, "Lỗi giả lập " + loiPhaiNem);
             }
@@ -521,12 +614,15 @@ class KiemDuyetApiTests {
             }
             soLanQuyetDinh++;
             duLieuCuoi = duLieu;
-            return new TinGhiKetQua(
+            TinGhiKetQua ketQua = new TinGhiKetQua(
                     duLieu.tinId(),
                     duLieu.phienBanDaXemId(),
                     duLieu.pheDuyet() ? "da_duyet" : "bi_tu_choi",
                     CAP_NHAT_HIEN_TAI + 1
             );
+            daLuu.put(duLieu.nguoiDuyetId() + "|" + duLieu.maYDinh(),
+                    new KetQuaYeuCauQuyetDinh(duLieu.duLieuBam(), ketQua));
+            return ketQua;
         }
     }
 }

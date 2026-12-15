@@ -47,9 +47,9 @@ public class InMemoryLichSuXemRepository implements LichSuXemRepository {
         );
         if (!daTonTai) {
             store.add(lichSu);
-        }
-        if (lichSu.taiKhoanId() != null) {
-            taiKhoanCanTinh.merge(lichSu.taiKhoanId(), 1L, Long::sum);
+            if (lichSu.taiKhoanId() != null) {
+                taiKhoanCanTinh.merge(lichSu.taiKhoanId(), 1L, Long::sum);
+            }
         }
     }
 
@@ -166,15 +166,6 @@ public class InMemoryLichSuXemRepository implements LichSuXemRepository {
                 taiKhoanCanTinh.remove(entry.getKey(), entry.getValue());
             }
         }
-    }
-
-    @Override
-    public boolean coTuongTacSau(UUID taiKhoanId, Instant mocThoiGian) {
-        if (taiKhoanId == null || mocThoiGian == null) {
-            return false;
-        }
-        return store.stream()
-                .anyMatch(ls -> taiKhoanId.equals(ls.taiKhoanId()) && ls.thoiDiemXem() != null && ls.thoiDiemXem().isAfter(mocThoiGian));
     }
 
     public void clear() {
