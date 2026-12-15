@@ -1,6 +1,5 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
-// @ts-expect-error path is available in node environment
 import path from 'path'
 
 // https://vite.dev/config/
@@ -8,9 +7,12 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
-      // @ts-expect-error __dirname is available in node environment
       '@': path.resolve(__dirname, './src'),
     },
+  },
+  build: {
+    // Một file CSS chung: thứ tự quy tắc giữ như cũ dù mã trang được tách gói.
+    cssCodeSplit: false,
   },
   server: {
     port: 5173,

@@ -71,5 +71,4 @@ export const recommendationService = {
         return "Bất động sản";
     }
   },
-
 };

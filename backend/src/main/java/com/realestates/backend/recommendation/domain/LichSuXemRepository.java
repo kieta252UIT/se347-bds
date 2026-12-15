@@ -70,8 +70,4 @@ public interface LichSuXemRepository {
             return chuTinId;
         }
     }
-
-    default boolean coTuongTacSau(UUID taiKhoanId, Instant mocThoiGian) {
-        return false;
-    }
 }

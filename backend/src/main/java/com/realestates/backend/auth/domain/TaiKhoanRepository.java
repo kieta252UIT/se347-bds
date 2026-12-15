@@ -6,7 +6,6 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import javax.sql.DataSource;
 
 
 public interface TaiKhoanRepository {
@@ -37,11 +36,15 @@ public interface TaiKhoanRepository {
         return List.copyOf(results);
     }
 
-    default DataSource getDataSource() {
-        return null;
-    }
-
     Optional<TaiKhoan> findByEmail(String normalizedEmail);
+
+    /**
+     * Liệt kê toàn bộ tài khoản cho kho trong bộ nhớ của màn quản trị (UC-15). Kho PostgreSQL không dùng phương thức
+     * này mà truy vấn có phân trang trong PostgreSqlQuanTriTaiKhoanRepository.
+     */
+    default List<TaiKhoan> findAllForAdminListing() {
+        return List.of();
+    }
 
     Optional<TaiKhoan> findBySupabaseAuthUserId(UUID supabaseAuthUserId);
 

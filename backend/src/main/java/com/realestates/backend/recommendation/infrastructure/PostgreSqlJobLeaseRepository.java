@@ -55,7 +55,7 @@ public class PostgreSqlJobLeaseRepository implements JobLeaseRepository {
                               lease_token = EXCLUDED.lease_token,
                               lease_until = EXCLUDED.lease_until,
                               last_heartbeat = EXCLUDED.last_heartbeat
-                WHERE se214.job_lease.lease_until <= ?
+                WHERE se214.job_lease.lease_until < ?
                    OR se214.job_lease.instance_id = ?
                 """;
         int rows = jdbcTemplate.update(
@@ -147,9 +147,10 @@ public class PostgreSqlJobLeaseRepository implements JobLeaseRepository {
     @Override
     public boolean recordFailure(String jobName, String leaseToken, Instant failedAt) {
         return jdbcTemplate.update("""
-                UPDATE se214.job_lease SET last_failed_at = ?
+                UPDATE se214.job_lease
+                SET last_failed_at = GREATEST(COALESCE(last_failed_at, ?), ?)
                 WHERE job_name = ? AND lease_token = ?
-                """, Timestamp.from(failedAt), jobName, leaseToken) == 1;
+                """, Timestamp.from(failedAt), Timestamp.from(failedAt), jobName, leaseToken) == 1;
     }
 
     @Override
@@ -159,7 +160,10 @@ public class PostgreSqlJobLeaseRepository implements JobLeaseRepository {
                 INSERT INTO se214.job_lease (job_name, instance_id, lease_token, lease_until, last_heartbeat, last_failed_at)
                 VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT (job_name)
-                DO UPDATE SET last_failed_at = EXCLUDED.last_failed_at
+                DO UPDATE SET last_failed_at = GREATEST(
+                    COALESCE(se214.job_lease.last_failed_at, EXCLUDED.last_failed_at),
+                    EXCLUDED.last_failed_at
+                )
                 """, jobName, instanceId, UUID.randomUUID().toString(), ts, ts, ts) > 0;
     }
 
@@ -176,11 +180,12 @@ public class PostgreSqlJobLeaseRepository implements JobLeaseRepository {
 
     @Override
     public boolean releaseLeaseWithToken(String jobName, String leaseToken, Instant now) {
+        String invalidatedToken = UUID.randomUUID().toString();
         return jdbcTemplate.update("""
                 UPDATE se214.job_lease
-                SET lease_until = ?, lease_token = gen_random_uuid()::text
+                SET lease_until = ?, lease_token = ?
                 WHERE job_name = ? AND lease_token = ?
-                """, Timestamp.from(now), jobName, leaseToken) > 0;
+                """, Timestamp.from(now), invalidatedToken, jobName, leaseToken) > 0;
     }
 
     @Override
@@ -188,7 +193,8 @@ public class PostgreSqlJobLeaseRepository implements JobLeaseRepository {
         Instant leaseUntil = now.plus(duration);
         int rows = jdbcTemplate.update("""
                 UPDATE se214.job_lease
-                SET lease_until = ?, last_heartbeat = ?
+                SET lease_until = GREATEST(lease_until, ?),
+                    last_heartbeat = GREATEST(last_heartbeat, ?)
                 WHERE job_name = ? AND lease_token = ? AND lease_until > ?
                 """, Timestamp.from(leaseUntil), Timestamp.from(now), jobName, leaseToken, Timestamp.from(now));
         return rows > 0;

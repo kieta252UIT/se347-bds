@@ -1,12 +1,12 @@
 # P5 — Hồi quy Sprint 2 trên SE347
 
-**522/522 test backend đạt trong một lượt**, gồm cả năm biến thể KV-VP-05. Frontend đạt 1/1 test phiên, lint và build thành công. Vite cảnh báo kích thước chunk vượt 500 kB.
+**616/616 test backend đạt trong một lượt**, gồm cả năm biến thể KV-VP-05. Frontend đạt 1/1 test phiên, lint và build thành công. Vite cảnh báo kích thước chunk vượt 500 kB.
 
-- Lượt chạy `P5-20261215-SE347-R2` ngày 15/12/2026, UTC+7. Nhánh SE347 `test/s3-p5-dong-no-s2-n03-n16`, bản sửa sau a855a1e.
-- Windows, JDK 21, Maven 3.9.16, PostgreSQL 17.12 riêng, Flyway V1–V11. [Log backend](bang-chung-p5/backend.txt) và [log frontend](bang-chung-p5/frontend.txt).
-- [Bảng HTTP](bang-chung-p5/http.md) ghi 170 phản hồi trên 17 cặp phương thức và đường dẫn. **N03 và N16 còn mở** ở phần đối chiếu YAML ngoài repo và QA email. P5 thuộc backlog Sprint 3.
+- Lượt chạy `P5-20261215-SE347-R3` ngày 15/12/2026, UTC+7. Nhánh SE347 `test/s3-p5-dong-no-s2-n03-n16`, tích hợp b94259a8 với main c8889946.
+- Windows, JDK 21, Maven 3.9.16, PostgreSQL 17.12 riêng, Flyway V1–V13. [Log backend](bang-chung-p5/backend.txt) và [log frontend](bang-chung-p5/frontend.txt).
+- [Bảng HTTP](bang-chung-p5/http.md) ghi 287 phản hồi trên 23 cặp phương thức và đường dẫn. **N03 và N16 còn mở** ở phần đối chiếu YAML ngoài repo và QA email. P5 thuộc backlog Sprint 3.
 
-Lượt R2 dùng cụm PostgreSQL riêng, đặt khoảng cách chạy job gợi ý 3.600.000 ms như lượt thành công trước. Fixture G chủ động gọi hai nhịp job. Ở a855a1e, lịch mặc định từng cho 509/510 vì kiểm tra giữ lại job_lease khi nâng cấp từ 7e4468e thất bại. Chưa xác định nguyên nhân lỗi cũ. R2 không xác nhận đã khắc phục lỗi này.
+Lượt R3 dùng cụm PostgreSQL riêng, đặt khoảng cách chạy job gợi ý 3.600.000 ms như lượt thành công trước. Fixture G chủ động gọi hai nhịp job. Ở a855a1e, lịch mặc định từng cho 509/510 vì kiểm tra giữ lại job_lease khi nâng cấp từ 7e4468e thất bại. Chưa xác định nguyên nhân lỗi cũ. R3 không xác nhận đã khắc phục lỗi này.
 
 ## Phiên bản tin và báo cáo
 
@@ -44,7 +44,8 @@ Theo TSP-S2 dòng 24 được trích trong review #60, X có năm ngày xem, Y c
 - AC-06 kiểm gửi báo cáo, giới hạn, ảnh, quyền và lỗi trường lyDo. Test `p5N03KiemTraLoiCapTruong` kiểm mã lỗi, thông điệp, cấu trúc truongLoi và số bản ghi sau yêu cầu lỗi.
 - AC-08 tạo trực tiếp 51 báo cáo chờ trong PostgreSQL rồi gọi nghiệp vụ chủ xóa tin. Đặt nhóm này trước các bản ghi có sẵn theo gui_luc, kiểm tổng tăng đúng 51, kích thước từng trang và mở đúng ID đầu trang thứ hai (vị trí 51). Lượt thử trước giả định bảng trống nên thấy 53 thay vì 51. Test đã sửa để tính cả dữ liệu nền. Ca này không kiểm hạn mức gửi.
 - Quyết định báo cáo ghi nhận 200/400/401/403/404/409/412/428. Bảng có cả ảnh theo bản báo cáo và danh sách tin cá nhân.
-- **N03 PARTIAL.** Chưa có controller quản trị phiếu khóa trong nhánh này nên chưa kiểm AC-09. Chưa có bộ YAML OpenAPI Sprint 1/2 trong workspace để so từng schema. Hành vi đã kiểm bám [ma trận](../ma-tran-quyen-replay-va-thu-tu-khoa-sprint-2.md). Ma trận 52 phản hồi cũ còn mở.
+- AC-09 kiểm quyền danh sách phiếu khóa (401/403/200), quản lý tài khoản và quyết định phiếu khóa qua QuanTriApiTests. Ca phân trang 51 báo cáo cũng chạy trên in-memory.
+- **N03 PARTIAL.** Chưa có bộ YAML OpenAPI Sprint 1/2 trong workspace để so từng schema. Hành vi đã kiểm bám [ma trận](../ma-tran-quyen-replay-va-thu-tu-khoa-sprint-2.md). Ma trận 52 phản hồi cũ còn mở.
 
 ## N16 — Xác thực
 

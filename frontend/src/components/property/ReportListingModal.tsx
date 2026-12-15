@@ -13,7 +13,7 @@ function reportError(error: Partial<ApiErrorResponse>): string {
     return "Mã gửi báo cáo đã được dùng cho nội dung khác.";
   }
   switch (error.status) {
-    case 400: return error.message || "Dữ liệu hoặc ảnh bằng chứng không hợp lệ.";
+    case 400: return error.truongLoi?.[0]?.thongDiep || error.message || "Dữ liệu hoặc ảnh bằng chứng không hợp lệ.";
     case 401: return "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
     case 403: return error.message || "Bạn không có quyền gửi báo cáo này.";
     case 404: return "Tin đăng không còn công khai hoặc không tồn tại.";
@@ -137,7 +137,7 @@ export function ReportListingModal({ listingId, listingTitle, onOpen }: {
             </label>
             <label>
               Mô tả (không bắt buộc)
-              <textarea rows={3} maxLength={2000} value={description} disabled={busy !== null}
+              <textarea rows={3} maxLength={1000} value={description} disabled={busy !== null}
                 onChange={event => { setDescription(event.target.value); setError(""); }} />
             </label>
             <label>

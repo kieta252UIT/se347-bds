@@ -1,6 +1,9 @@
 package com.realestates.backend.report.infrastructure;
 
 import com.realestates.backend.auth.domain.MaTranQuyenSprint2;
+import com.realestates.backend.auth.domain.TaiKhoan;
+import com.realestates.backend.auth.domain.TrangThaiTaiKhoan;
+import com.realestates.backend.auth.domain.VaiTroTaiKhoan;
 import com.realestates.backend.listing.domain.AnhTinTruyCap;
 import com.realestates.backend.listing.domain.ChuanHoaJson;
 import com.realestates.backend.moderation.dto.AnhHienThi;
@@ -77,7 +80,8 @@ public class PostgreSqlKiemDuyetBaoCaoRepository implements KiemDuyetBaoCaoRepos
             String khuVuc,
             BigDecimal viDo,
             BigDecimal kinhDo,
-            Timestamp taoLucBan
+            Timestamp taoLucBan,
+            UUID chuTinId
     ) {
     }
 
@@ -115,7 +119,7 @@ public class PostgreSqlKiemDuyetBaoCaoRepository implements KiemDuyetBaoCaoRepos
                    b.trang_thai, b.gui_luc, b.ly_do_dong, b.dong_luc, b.phien_ban_ket_luan_id,
                    b.nguoi_xu_ly_id, b.xu_ly_luc, b.ly_do_quyet_dinh,
                    t.trang_thai AS trang_thai_tin, t.phien_ban_cap_nhat AS phien_ban_cap_nhat_tin,
-                   t.phien_ban_da_duyet_id,
+                   t.phien_ban_da_duyet_id, t.chu_id AS chu_tin_id,
                    p.so_phien_ban, p.tieu_de, p.mo_ta AS mo_ta_tin, p.loai_giao_dich, p.loai_bds,
                    p.gia_goc, p.don_vi_gia, p.dien_tich_m2, p.dia_chi, p.khu_vuc, p.vi_do, p.kinh_do,
                    p.tao_luc AS tao_luc_ban
@@ -203,6 +207,12 @@ public class PostgreSqlKiemDuyetBaoCaoRepository implements KiemDuyetBaoCaoRepos
                    MAX(quyet_dinh_luc) FILTER (WHERE trang_thai = 'bi_tu_choi') AS moc_tu_choi_gan_nhat
             FROM se214.yeu_cau_khoa_tai_khoan
             WHERE tai_khoan_bi_de_xuat_id = ?
+            """;
+
+    private static final String SQL_DOC_TRANG_THAI_VA_VAI_TRO_TAI_KHOAN = """
+            SELECT trang_thai, vai_tro
+            FROM se214.tai_khoan
+            WHERE id = ?
             """;
 
     private static final String SQL_KHOA_TIN = """
@@ -639,16 +649,17 @@ public class PostgreSqlKiemDuyetBaoCaoRepository implements KiemDuyetBaoCaoRepos
                 tin.chuId()
         );
         // Phiếu khóa được tạo và quyết định dưới cùng khóa tài khoản chủ tin.
-        boolean coTheDeXuatKhoa = Boolean.TRUE.equals(jdbcTemplate.queryForObject(
-                SQL_DOC_TRANG_THAI_PHIEU_KHOA_CUA_CHU,
-                (rs, rowNum) -> MaTranQuyenSprint2.duDieuKienDeXuatKhoa(
-                        thongKe.soTinViPham(),
-                        rs.getBoolean("co_phieu_cho_admin"),
-                        toInstant(rs.getTimestamp("moc_tu_choi_gan_nhat")),
-                        thongKe.mocViPhamMoiNhat()
-                ),
-                tin.chuId()
-        ));
+        boolean coTheDeXuatKhoa = chuTinDuDieuKienDeXuatKhoa(tin.chuId(), duLieu.taiKhoanDaKhoa())
+                && Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                        SQL_DOC_TRANG_THAI_PHIEU_KHOA_CUA_CHU,
+                        (rs, rowNum) -> MaTranQuyenSprint2.duDieuKienDeXuatKhoa(
+                                thongKe.soTinViPham(),
+                                rs.getBoolean("co_phieu_cho_admin"),
+                                toInstant(rs.getTimestamp("moc_tu_choi_gan_nhat")),
+                                thongKe.mocViPhamMoiNhat()
+                        ),
+                        tin.chuId()
+                ));
 
         ghiThongBaoAnToan(
                 baoCao.nguoiGuiId(),
@@ -672,6 +683,20 @@ public class PostgreSqlKiemDuyetBaoCaoRepository implements KiemDuyetBaoCaoRepos
         );
         luuYeuCauGhiVaAudit(tin, baoCao, "xac_nhan_vi_pham", duLieu.lyDo(), duLieu, ketQua, thoiDiemTs);
         return ketQua;
+    }
+
+    private boolean chuTinDuDieuKienDeXuatKhoa(UUID chuTinId, Map<UUID, TaiKhoan> taiKhoanDaKhoa) {
+        TaiKhoan chuTin = taiKhoanDaKhoa == null ? null : taiKhoanDaKhoa.get(chuTinId);
+        if (chuTin != null) {
+            return KiemDuyetBaoCaoRepository.chuTinDuDieuKienDeXuatKhoa(chuTin);
+        }
+        List<Boolean> ketQua = jdbcTemplate.query(
+                SQL_DOC_TRANG_THAI_VA_VAI_TRO_TAI_KHOAN,
+                (rs, rowNum) -> TrangThaiTaiKhoan.HOAT_DONG.getGiaTri().equals(rs.getString("trang_thai"))
+                        && !VaiTroTaiKhoan.QUAN_TRI_VIEN.getGiaTri().equals(rs.getString("vai_tro")),
+                chuTinId
+        );
+        return !ketQua.isEmpty() && Boolean.TRUE.equals(ketQua.get(0));
     }
 
     private void ghiThongBaoAnToan(
@@ -873,7 +898,8 @@ public class PostgreSqlKiemDuyetBaoCaoRepository implements KiemDuyetBaoCaoRepos
                     row.phienBanCapNhatTin(),
                     row.phienBanDaDuyetId(),
                     banDaDuyet,
-                    dsAnhBangChung
+                    dsAnhBangChung,
+                    row.chuTinId()
             ));
         }
         return ketQua;
@@ -958,7 +984,8 @@ public class PostgreSqlKiemDuyetBaoCaoRepository implements KiemDuyetBaoCaoRepos
                 rs.getString("khu_vuc"),
                 rs.getBigDecimal("vi_do"),
                 rs.getBigDecimal("kinh_do"),
-                rs.getTimestamp("tao_luc_ban")
+                rs.getTimestamp("tao_luc_ban"),
+                rs.getObject("chu_tin_id", UUID.class)
         );
     }
 

@@ -1,7 +1,12 @@
 package com.realestates.backend.report.application;
 
+import java.util.concurrent.atomic.AtomicReference;
+import org.springframework.scheduling.annotation.Scheduled;
+import java.time.Instant;
+import com.realestates.backend.report.domain.KiemTraDauVaoBaoCao;
 import com.realestates.backend.auth.application.CurrentPermissionAndCsrfService;
 import com.realestates.backend.auth.domain.MaTranQuyenSprint2;
+import com.realestates.backend.auth.domain.PrincipalPhienHienTai;
 import com.realestates.backend.auth.domain.ThaoTacNghiepVu;
 import com.realestates.backend.auth.dto.FieldErrorItem;
 import com.realestates.backend.auth.exception.AccountLockedException;
@@ -19,14 +24,11 @@ import com.realestates.backend.report.domain.AnhBangChungRepository;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import java.time.Duration;
-import java.time.Instant;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Scheduled;
 
 @Service
 public class AnhBangChungService {
@@ -43,29 +45,13 @@ public class AnhBangChungService {
     private final AnhBangChungRepository repository;
     private final AnhStoragePort storage;
 
+    private static final int LO_DON_ANH = 100;
+
     public AnhBangChungService(CurrentPermissionAndCsrfService quyen, AnhBangChungRepository repository,
                                AnhBangChungStorage storage) {
         this.quyen = quyen;
         this.repository = repository;
         this.storage = storage.port();
-    }
-
-    @Value("${app.images.temp-ttl-minutes:1440}")
-    private long ttlPhut;
-
-    @Scheduled(
-            fixedDelayString = "${app.images.cleanup-interval-ms:300000}",
-            initialDelayString = "${app.images.cleanup-initial-delay-ms:60000}")
-    public void donDepAnhDinhKy() {
-        var hetHan = Instant.now().minus(Duration.ofMinutes(Math.max(0, ttlPhut)));
-        for (var anh : repository.chonAnhChoDon(hetHan)) {
-            try {
-                storage.xoaNeuTonTai(anh.khoaTep());
-                repository.xoaMetadataChoDon(anh.id());
-            } catch (RuntimeException ex) {
-                log.warn("Chưa dọn được ảnh bằng chứng {}", anh.id(), ex);
-            }
-        }
     }
 
     public AnhTamKetQua taiAnh(String cookie, Supplier<TepTaiLen> docTep) {
@@ -74,30 +60,63 @@ public class AnhBangChungService {
         DinhDangAnh dinhDang = kiemTraTep(tep);
         UUID id = UUID.randomUUID();
         String khoa = "reports/" + id + "." + dinhDang.getDuoiTep();
+        // Ghi khóa tệp trước khi gọi kho: xác nhận và xóa bù có cùng lỗi thì tác vụ dọn vẫn biết tệp cần xóa.
+        AtomicReference<AnhBangChungRepository.AnhTam> banGhi = new AtomicReference<>();
+        ghiCoKiemQuyen(cookie, principal -> {
+            var anh = new AnhBangChungRepository.AnhTam(
+                    id, principal.getTaiKhoanId(), khoa, dinhDang.getMimeType(), tep.noiDung().length);
+            repository.ghiAnhChoTai(anh);
+            banGhi.set(anh);
+        });
         try {
             storage.luu(khoa, tep.noiDung(), dinhDang.getMimeType());
-        } catch (RuntimeException ex) {
-            xoaBu(khoa, ex);
-            throw ex;
-        }
-
-        try {
-            quyen.thucThiGhiCoKiemLaiQuyenTrongTransaction(cookie, TAI_ANH, null, null, null, principal -> {
-                repository.luuAnhTam(new AnhBangChungRepository.AnhTam(id, principal.getTaiKhoanId(), khoa,
-                        dinhDang.getMimeType(), tep.noiDung().length));
-                return null;
+            ghiCoKiemQuyen(cookie, principal -> {
+                if (!repository.xacNhanDaTai(id)) {
+                    throw new IllegalStateException("Ảnh đã quá hạn trước khi tải xong.");
+                }
             });
-        } catch (UnauthenticatedSessionException | InsufficientPermissionException | AccountLockedException
-                | EmailNotVerifiedException ex) {
-            xoaBu(khoa, ex);
-            throw ex;
         } catch (RuntimeException ex) {
-            xoaBu(khoa, ex);
-            throw new AuthProviderUnavailableException(LOI_KHO_ANH, ex);
+            boAnhChoTai(banGhi.get(), ex);
+            throw ex;
         }
 
         return new AnhTamKetQua(id, MaTranQuyenSprint2.ANH_TAM, dinhDang.getMimeType(),
                 tep.noiDung().length, "/api/report-images/" + id + "/content");
+    }
+
+    @Scheduled(
+            fixedDelayString = "${app.images.cleanup-interval-ms:300000}",
+            initialDelayString = "${app.images.cleanup-initial-delay-ms:60000}"
+    )
+    public void donDepAnhBangChungDinhKy() {
+        try {
+            donDepAnhQuaHan(Instant.now());
+        } catch (RuntimeException ex) {
+            log.warn("Lỗi định kỳ khi dọn ảnh bằng chứng: {}", ex.getMessage());
+        }
+    }
+
+    /** Xóa tệp và bản ghi ảnh chưa gắn đã quá hạn; tệp xóa lỗi thì giữ bản ghi để lần sau thử lại. */
+    public int donDepAnhQuaHan(Instant moc) {
+        repository.danhDauAnhQuaHanChoDon(moc.minus(KiemTraDauVaoBaoCao.TTL_ANH_TAM));
+        int soDaDon = 0;
+        int soLoi = 0;
+        List<AnhBangChungRepository.AnhChoDon> lo;
+        do {
+            // Bỏ qua các tệp vừa xóa lỗi để chúng không chặn những ảnh xếp sau.
+            lo = repository.layAnhChoDon(LO_DON_ANH, soLoi);
+            for (AnhBangChungRepository.AnhChoDon anh : lo) {
+                try {
+                    storage.xoaNeuTonTai(anh.khoaTep());
+                    repository.xoaAnhChoDon(anh.id());
+                    soDaDon++;
+                } catch (RuntimeException ex) {
+                    soLoi++;
+                    log.warn("Chưa dọn được ảnh bằng chứng {}: {}", anh.id(), ex.getMessage());
+                }
+            }
+        } while (lo.size() == LO_DON_ANH);
+        return soDaDon;
     }
 
     public Optional<AnhDoc> docAnh(UUID id, String cookie) {
@@ -136,12 +155,33 @@ public class AnhBangChungService {
                 List.of(new FieldErrorItem(TRUONG_TEP, LOI_DU_LIEU, thongDiep)));
     }
 
-    private void xoaBu(String khoa, RuntimeException loiGoc) {
+    private void ghiCoKiemQuyen(String cookie, Consumer<PrincipalPhienHienTai> thaoTac) {
         try {
-            storage.xoaNeuTonTai(khoa);
+            quyen.thucThiGhiCoKiemLaiQuyenTrongTransaction(cookie, TAI_ANH, null, null, null, principal -> {
+                thaoTac.accept(principal);
+                return null;
+            });
+        } catch (UnauthenticatedSessionException | InsufficientPermissionException | AccountLockedException
+                | EmailNotVerifiedException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            throw new AuthProviderUnavailableException(LOI_KHO_ANH, ex);
+        }
+    }
+
+    /** Xóa bù ngay khi được; lỗi ở bất kỳ bước nào thì bản ghi còn lại để tác vụ dọn xử lý sau. */
+    private void boAnhChoTai(AnhBangChungRepository.AnhTam anh, RuntimeException loiGoc) {
+        try {
+            var ketQua = repository.boAnhChoTai(anh);
+            if (!ketQua.tepKhongConDung()) {
+                return;
+            }
+            // Vẫn thử xóa dù không ghi được hàng chờ dọn: tệp đã chắc chắn không còn được dùng.
+            storage.xoaNeuTonTai(anh.khoaTep());
+            ketQua.hangChoDonId().ifPresent(repository::xoaAnhChoDon);
         } catch (RuntimeException ex) {
             loiGoc.addSuppressed(ex);
-            log.warn("Không thể xóa bù ảnh bằng chứng {}", khoa, ex);
+            log.warn("Không thể xóa bù ảnh bằng chứng {}", anh.khoaTep(), ex);
         }
     }
 }

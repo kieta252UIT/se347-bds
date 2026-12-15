@@ -1,5 +1,12 @@
 package com.realestates.backend.integration;
 
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -37,13 +44,10 @@ import com.realestates.backend.listing.domain.TinDangRepository;
 import com.realestates.backend.listing.dto.TinGhiKetQua;
 import com.realestates.backend.listing.exception.ListingExceptionHandler;
 import com.realestates.backend.listing.exception.ListingNotFoundException;
-import com.realestates.backend.listing.infrastructure.InMemoryAnhStorageAdapter;
-import com.realestates.backend.report.application.AnhBangChungService;
-import com.realestates.backend.report.application.AnhBangChungService.TepTaiLen;
-import com.realestates.backend.report.application.AnhBangChungStorage;
+import com.realestates.backend.notification.application.ThongBaoService;
+import com.realestates.backend.notification.dto.ThongBao;
 import com.realestates.backend.report.application.GuiBaoCaoViPhamService;
 import com.realestates.backend.report.controller.BaoCaoViPhamController;
-import com.realestates.backend.report.domain.AnhBangChungRepository;
 import com.realestates.backend.report.domain.BaoCaoViPhamRepository;
 import com.realestates.backend.report.dto.BaoCaoGhiKetQua;
 import com.realestates.backend.report.exception.ReportConflictException;
@@ -60,6 +64,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import com.realestates.backend.auth.exception.AuthValidationException;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
@@ -84,6 +89,13 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import com.realestates.backend.listing.infrastructure.InMemoryAnhStorageAdapter;
+import com.realestates.backend.report.application.AnhBangChungService;
+import com.realestates.backend.report.application.AnhBangChungService.TepTaiLen;
+import com.realestates.backend.report.application.AnhBangChungStorage;
+import com.realestates.backend.report.domain.AnhBangChungRepository;
+import com.realestates.backend.auth.exception.AuthProviderUnavailableException;
+import org.mockito.ArgumentCaptor;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -97,8 +109,6 @@ import tools.jackson.databind.ObjectMapper;
 class PostgreSqlGuiBaoCaoTests {
 
     private static final Instant T0 = Instant.parse("2026-11-09T03:00:00Z");
-    private static final String ORIGIN = "https://localhost";
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -131,10 +141,173 @@ class PostgreSqlGuiBaoCaoTests {
     private BaoCaoViPhamRepository baoCaoViPhamRepository;
 
     @Autowired
+    private AuthSessionCookieConfig authSessionCookieConfig;
+
+    private static final String ORIGIN = "https://localhost";
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+
+    @Autowired
     private AnhBangChungRepository anhBangChungRepository;
 
     @Autowired
-    private AuthSessionCookieConfig authSessionCookieConfig;
+    private ThongBaoService thongBaoService;
+
+    @Test
+    void docThongBaoPostgresTheoNguoiNhanTrongPhien() {
+        TaiKhoanSession chu = taoTaiKhoanVaPhien(VaiTroTaiKhoan.NGUOI_DUNG);
+        TaiKhoanSession kdv = taoTaiKhoanVaPhien(VaiTroTaiKhoan.KIEM_DUYET_VIEN);
+        TaiKhoanSession a = taoTaiKhoanVaPhien(VaiTroTaiKhoan.NGUOI_DUNG);
+        TaiKhoanSession b = taoTaiKhoanVaPhien(VaiTroTaiKhoan.NGUOI_DUNG);
+        TinDaTao tin = taoTinDaDuyet(chu, kdv, "pg-thong-bao");
+        GuiBaoCaoViPhamService service = reportService(T0);
+        var baoCaoA = service.guiBaoCao(a.rawCookie(), tin.tinId(), "pg-tb-a", Map.of("lyDo", "Báo cáo A"));
+        var baoCaoB = service.guiBaoCao(b.rawCookie(), tin.tinId(), "pg-tb-b", Map.of("lyDo", "Báo cáo B"));
+        String insert = """
+                INSERT INTO se214.thong_bao(id, nguoi_nhan_id, bao_cao_id, loai_thong_bao, tieu_de, noi_dung, tao_luc)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """;
+        jdbcTemplate.update(insert, UUID.randomUUID(), a.taiKhoan().getId(), baoCaoA.baoCaoId(),
+                "bao_cao_bac_bo", "Cũ của A", "Riêng tư", Timestamp.from(T0));
+        jdbcTemplate.update(insert, UUID.randomUUID(), a.taiKhoan().getId(), baoCaoA.baoCaoId(),
+                "bao_cao_xac_nhan", "Mới của A", "Riêng tư", Timestamp.from(T0.plusSeconds(1)));
+        jdbcTemplate.update(insert, UUID.randomUUID(), b.taiKhoan().getId(), baoCaoB.baoCaoId(),
+                "bao_cao_dong_tin_xoa", "Riêng B", "Riêng tư", Timestamp.from(T0.plusSeconds(2)));
+
+        var trangDau = thongBaoService.danhSach(a.rawCookie(), null, "1");
+        assertThat(trangDau.noiDung()).extracting(ThongBao::tieuDe).containsExactly("Mới của A");
+        assertThat(trangDau.coTrangTiep()).isTrue();
+        var trangTiep = thongBaoService.danhSach(a.rawCookie(), "1", "1");
+        assertThat(trangTiep.noiDung()).extracting(ThongBao::tieuDe).containsExactly("Cũ của A");
+        assertThat(trangTiep.coTrangTiep()).isFalse();
+        assertThat(thongBaoService.danhSach(b.rawCookie(), null, null).noiDung())
+                .extracting(ThongBao::tieuDe).containsExactly("Riêng B");
+        assertThat(thongBaoService.danhSach(chu.rawCookie(), null, null).noiDung()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("TS2-03: ảnh bằng chứng chưa gắn hết hạn đúng mốc 1 giờ; tác vụ dọn xóa ảnh quá hạn, giữ ảnh đã gắn")
+    void anhBangChungTamHetHanSauMotGioVaDuocDon() {
+        TaiKhoanSession chu = taoTaiKhoanVaPhien(VaiTroTaiKhoan.NGUOI_DUNG);
+        TaiKhoanSession kdv = taoTaiKhoanVaPhien(VaiTroTaiKhoan.KIEM_DUYET_VIEN);
+        TaiKhoanSession gui = taoTaiKhoanVaPhien(VaiTroTaiKhoan.NGUOI_DUNG);
+        TinDaTao tin = taoTinDaDuyet(chu, kdv, "pg-anh-het-han");
+        var kho = new InMemoryAnhStorageAdapter();
+        var service = new AnhBangChungService(permissionAndCsrfService, anhBangChungRepository,
+                new AnhBangChungStorage(kho));
+        byte[] webp = Base64.getDecoder().decode("UklGRiAAAABXRUJQVlA4TBQAAAAvAAAAAAdQgVQIIAAKmv7HiIj+Bw==");
+        UUID dungMoc = service.taiAnh(gui.rawCookie(), () -> new TepTaiLen(webp, "image/webp")).id();
+        UUID conHan = service.taiAnh(gui.rawCookie(), () -> new TepTaiLen(webp, "image/webp")).id();
+        datTaoLuc(dungMoc, T0.minus(Duration.ofHours(1)));
+        datTaoLuc(conHan, T0.minus(Duration.ofMinutes(59)));
+
+        assertThatThrownBy(() -> reportService(T0).guiBaoCao(gui.rawCookie(), tin.tinId(), "pg-anh-het-han-1",
+                Map.of("lyDo", "Ảnh quá hạn", "anhIds", List.of(dungMoc.toString()))))
+                .isInstanceOf(AuthValidationException.class);
+        reportService(T0).guiBaoCao(gui.rawCookie(), tin.tinId(), "pg-anh-het-han-2",
+                Map.of("lyDo", "Ảnh còn hạn", "anhIds", List.of(conHan.toString())));
+
+        UUID quaHan = service.taiAnh(gui.rawCookie(), () -> new TepTaiLen(webp, "image/webp")).id();
+        UUID moiTai = service.taiAnh(gui.rawCookie(), () -> new TepTaiLen(webp, "image/webp")).id();
+        datTaoLuc(quaHan, T0.minus(Duration.ofHours(2)));
+        datTaoLuc(moiTai, T0);
+
+        // Có thể dọn thêm ảnh chờ dọn do ca khác để lại.
+        assertThat(service.donDepAnhQuaHan(T0)).isGreaterThanOrEqualTo(2);
+        assertThat(jdbcTemplate.queryForList("SELECT id FROM se214.anh_bang_chung WHERE id IN (?,?,?,?)",
+                UUID.class, dungMoc, conHan, quaHan, moiTai)).containsExactlyInAnyOrder(conHan, moiTai);
+        assertThat(kho.tonTai("reports/" + quaHan + ".webp")).isFalse();
+        assertThat(kho.tonTai("reports/" + conHan + ".webp")).isTrue();
+
+        // Ảnh đã gắn cũ hơn 1 giờ vẫn không bị dọn, còn ảnh tạm cùng tuổi thì bị dọn.
+        datTaoLuc(conHan, T0.minus(Duration.ofHours(3)));
+        datTaoLuc(moiTai, T0.minus(Duration.ofHours(3)));
+        service.donDepAnhQuaHan(T0);
+        assertThat(jdbcTemplate.queryForList(
+                "SELECT id FROM se214.anh_bang_chung WHERE id IN (?,?) AND bao_cao_id IS NOT NULL",
+                UUID.class, conHan, moiTai)).containsExactly(conHan);
+        assertThat(kho.tonTai("reports/" + conHan + ".webp")).isTrue();
+        assertThat(kho.tonTai("reports/" + moiTai + ".webp")).isFalse();
+    }
+
+    @Test
+    @DisplayName("TS2-03: xác nhận và xóa bù cùng lỗi thì lần dọn sau khởi động lại vẫn xóa tệp, giữ ảnh đã gắn")
+    void anhTaiLoiKepVanDuocDonSauKhoiDongLai() {
+        TaiKhoanSession chu = taoTaiKhoanVaPhien(VaiTroTaiKhoan.NGUOI_DUNG);
+        TaiKhoanSession kdv = taoTaiKhoanVaPhien(VaiTroTaiKhoan.KIEM_DUYET_VIEN);
+        TaiKhoanSession gui = taoTaiKhoanVaPhien(VaiTroTaiKhoan.NGUOI_DUNG);
+        TinDaTao tin = taoTinDaDuyet(chu, kdv, "pg-anh-loi-kep");
+        var kho = new InMemoryAnhStorageAdapter();
+        byte[] webp = Base64.getDecoder().decode("UklGRiAAAABXRUJQVlA4TBQAAAAvAAAAAAdQgVQIIAAKmv7HiIj+Bw==");
+        var binhThuong = new AnhBangChungService(permissionAndCsrfService, anhBangChungRepository,
+                new AnhBangChungStorage(kho));
+        UUID daGan = binhThuong.taiAnh(gui.rawCookie(), () -> new TepTaiLen(webp, "image/webp")).id();
+        datTaoLuc(daGan, T0.minus(Duration.ofMinutes(10)));
+        reportService(T0).guiBaoCao(gui.rawCookie(), tin.tinId(), "pg-anh-loi-kep-1",
+                Map.of("lyDo", "Ảnh đã gắn", "anhIds", List.of(daGan.toString())));
+
+        // Xác nhận lỗi rồi: (1) lần xóa tệp bù cũng lỗi; (2) cơ sở dữ liệu lỗi luôn ở bước bù.
+        var khoXoaLoi = spy(kho);
+        doThrow(new IllegalStateException("kho gián đoạn")).when(khoXoaLoi).xoaNeuTonTai(anyString());
+        AnhBangChungRepository xoaLoi = mock(AnhBangChungRepository.class, delegatesTo(anhBangChungRepository));
+        doThrow(new IllegalStateException("mất kết nối")).when(xoaLoi).xacNhanDaTai(any());
+        AnhBangChungRepository matKetNoi = mock(AnhBangChungRepository.class, delegatesTo(anhBangChungRepository));
+        doThrow(new IllegalStateException("mất kết nối")).when(matKetNoi).xacNhanDaTai(any());
+        doThrow(new IllegalStateException("mất kết nối")).when(matKetNoi).boAnhChoTai(any());
+        for (var service : List.of(
+                new AnhBangChungService(permissionAndCsrfService, xoaLoi, new AnhBangChungStorage(khoXoaLoi)),
+                new AnhBangChungService(permissionAndCsrfService, matKetNoi, new AnhBangChungStorage(kho)))) {
+            assertThatThrownBy(() -> service.taiAnh(gui.rawCookie(), () -> new TepTaiLen(webp, "image/webp")))
+                    .isInstanceOf(AuthProviderUnavailableException.class);
+        }
+        List<Map<String, Object>> sot = jdbcTemplate.queryForList(
+                "SELECT id, trang_thai FROM se214.anh_bang_chung WHERE nguoi_tai_id = ? AND trang_thai <> 'da_gan'",
+                gui.taiKhoan().getId());
+        assertThat(sot).extracting(dong -> dong.get("trang_thai")).containsExactlyInAnyOrder("cho_don", "cho_tai");
+        List<UUID> idSot = sot.stream().map(dong -> (UUID) dong.get("id")).toList();
+        assertThat(idSot).allMatch(id -> kho.tonTai("reports/" + id + ".webp"));
+
+        idSot.forEach(id -> datTaoLuc(id, T0.minus(Duration.ofHours(2))));
+        datTaoLuc(daGan, T0.minus(Duration.ofHours(2)));
+        new AnhBangChungService(permissionAndCsrfService, anhBangChungRepository, new AnhBangChungStorage(kho))
+                .donDepAnhQuaHan(T0);
+
+        assertThat(idSot).noneMatch(id -> kho.tonTai("reports/" + id + ".webp"));
+        assertThat(kho.tonTai("reports/" + daGan + ".webp")).isTrue();
+        assertThat(jdbcTemplate.queryForList("SELECT id FROM se214.anh_bang_chung WHERE nguoi_tai_id = ?",
+                UUID.class, gui.taiKhoan().getId())).containsExactly(daGan);
+    }
+
+    @Test
+    @DisplayName("TS2-03: tác vụ dọn nhận ảnh đang tải quá 1 giờ thì lần tải đó thất bại và không để lại tệp")
+    void anhTaiQuaHanBiDonTrongLucDangTai() {
+        TaiKhoanSession gui = taoTaiKhoanVaPhien(VaiTroTaiKhoan.NGUOI_DUNG);
+        var kho = new InMemoryAnhStorageAdapter();
+        byte[] webp = Base64.getDecoder().decode("UklGRiAAAABXRUJQVlA4TBQAAAAvAAAAAAdQgVQIIAAKmv7HiIj+Bw==");
+        var khoCham = spy(kho);
+        var service = new AnhBangChungService(permissionAndCsrfService, anhBangChungRepository,
+                new AnhBangChungStorage(khoCham));
+        doAnswer(goi -> {
+            jdbcTemplate.update("UPDATE se214.anh_bang_chung SET tao_luc = ? WHERE nguoi_tai_id = ?",
+                    java.sql.Timestamp.from(T0.minus(Duration.ofHours(2))), gui.taiKhoan().getId());
+            service.donDepAnhQuaHan(T0);
+            return goi.callRealMethod();
+        }).when(khoCham).luu(anyString(), any(), anyString());
+
+        assertThatThrownBy(() -> service.taiAnh(gui.rawCookie(), () -> new TepTaiLen(webp, "image/webp")))
+                .isInstanceOf(AuthProviderUnavailableException.class);
+
+        var khoa = ArgumentCaptor.forClass(String.class);
+        verify(khoCham).luu(khoa.capture(), any(), anyString());
+        assertThat(kho.tonTai(khoa.getValue())).isFalse();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM se214.anh_bang_chung WHERE nguoi_tai_id = ?",
+                Integer.class, gui.taiKhoan().getId())).isZero();
+    }
+
+    private void datTaoLuc(UUID anhId, Instant taoLuc) {
+        jdbcTemplate.update("UPDATE se214.anh_bang_chung SET tao_luc = ? WHERE id = ?",
+                java.sql.Timestamp.from(taoLuc), anhId);
+    }
 
     @Test
     void docAnhDaGanTheoCanCuPhieuKhoaVaChanChuTinOMoiVaiTro() {
@@ -163,15 +336,6 @@ class PostgreSqlGuiBaoCaoTests {
         assertThat(service.docAnh(anhId, nguoiKhac.rawCookie())).isEmpty();
         assertThat(service.docAnh(anhId, chu.rawCookie())).isEmpty();
         assertThat(service.docAnh(anhId, admin.rawCookie())).isEmpty();
-
-        UUID hetHan = taoAnhBangChungTam(gui.taiKhoan().getId());
-        UUID moi = service.taiAnh(gui.rawCookie(), () -> new TepTaiLen(webp, "image/webp")).id();
-        assertThat(anhBangChungRepository.chonAnhChoDon(T0)).extracting(AnhBangChungRepository.AnhChoDon::id)
-                .contains(hetHan).doesNotContain(moi, anhId);
-        anhBangChungRepository.xoaMetadataChoDon(hetHan);
-        assertThat(anhBangChungRepository.timAnhDeDoc(hetHan)).isEmpty();
-        assertThat(service.docAnh(moi, gui.rawCookie())).isPresent();
-        assertThat(service.docAnh(anhId, gui.rawCookie())).isPresent();
 
         UUID phieuId = UUID.randomUUID();
         jdbcTemplate.update("""
@@ -1062,6 +1226,75 @@ class PostgreSqlGuiBaoCaoTests {
                     return method.invoke(rawConn, args);
                 }
         );
+    }
+
+    @Test
+    void donChayTruocKhiTepXuatHienThiGhiLaiKhoaDeLanDonSauXoaDuoc() {
+        TaiKhoanSession gui = taoTaiKhoanVaPhien(VaiTroTaiKhoan.NGUOI_DUNG);
+        var kho = new InMemoryAnhStorageAdapter();
+        byte[] webp = Base64.getDecoder().decode("UklGRiAAAABXRUJQVlA4TBQAAAAvAAAAAAdQgVQIIAAKmv7HiIj+Bw==");
+        var donDep = new AnhBangChungService(permissionAndCsrfService, anhBangChungRepository,
+                new AnhBangChungStorage(kho));
+        // Mốc rất cũ để lượt dọn chỉ chạm bản ghi của ca này, không đụng ảnh của ca khác.
+        Instant cu = Instant.parse("2000-01-01T00:00:00Z");
+        Instant mocDon = cu.plus(Duration.ofDays(1));
+        var khoLoi = spy(kho);
+        var khoa = new java.util.concurrent.atomic.AtomicReference<String>();
+        doAnswer(goi -> {
+            khoa.set(goi.getArgument(0));
+            String ten = khoa.get().substring("reports/".length(), khoa.get().lastIndexOf('.'));
+            datTaoLuc(UUID.fromString(ten), cu);
+            donDep.donDepAnhQuaHan(mocDon);
+            return goi.callRealMethod();
+        }).when(khoLoi).luu(anyString(), any(), anyString());
+        doThrow(new IllegalStateException("kho gián đoạn")).when(khoLoi).xoaNeuTonTai(anyString());
+
+        var service = new AnhBangChungService(permissionAndCsrfService, anhBangChungRepository,
+                new AnhBangChungStorage(khoLoi));
+        assertThatThrownBy(() -> service.taiAnh(gui.rawCookie(), () -> new TepTaiLen(webp, "image/webp")))
+                .isInstanceOf(AuthProviderUnavailableException.class);
+        assertThat(kho.tonTai(khoa.get())).isTrue();
+
+        donDep.donDepAnhQuaHan(mocDon);
+
+        assertThat(kho.tonTai(khoa.get())).isFalse();
+        assertThat(jdbcTemplate.queryForList("SELECT id FROM se214.anh_bang_chung WHERE nguoi_tai_id = ?",
+                UUID.class, gui.taiKhoan().getId())).isEmpty();
+    }
+
+    @Test
+    void ghiHangChoDonLoiThiVanXoaBuDuocTepKhiKhoBinhThuong() {
+        TaiKhoanSession gui = taoTaiKhoanVaPhien(VaiTroTaiKhoan.NGUOI_DUNG);
+        var kho = new InMemoryAnhStorageAdapter();
+        byte[] webp = Base64.getDecoder().decode("UklGRiAAAABXRUJQVlA4TBQAAAAvAAAAAAdQgVQIIAAKmv7HiIj+Bw==");
+        var donDep = new AnhBangChungService(permissionAndCsrfService, anhBangChungRepository,
+                new AnhBangChungStorage(kho));
+        Instant cu = Instant.parse("2000-01-01T00:00:00Z");
+        Instant mocDon = cu.plus(Duration.ofDays(1));
+        var khoa = new java.util.concurrent.atomic.AtomicReference<String>();
+        var khoGiaLoi = spy(kho);
+        doAnswer(goi -> {
+            khoa.set(goi.getArgument(0));
+            String ten = khoa.get().substring("reports/".length(), khoa.get().lastIndexOf('.'));
+            datTaoLuc(UUID.fromString(ten), cu);
+            donDep.donDepAnhQuaHan(mocDon);
+            // Chỉ lệnh ghi hàng chờ dọn bị lỗi: ràng buộc tạm này không chặn các hàng đã có.
+            jdbcTemplate.execute("ALTER TABLE se214.anh_bang_chung ADD CONSTRAINT zz_ep_loi_cho_don "
+                    + "CHECK (trang_thai <> 'cho_don') NOT VALID");
+            return goi.callRealMethod();
+        }).when(khoGiaLoi).luu(anyString(), any(), anyString());
+        var service = new AnhBangChungService(permissionAndCsrfService, anhBangChungRepository,
+                new AnhBangChungStorage(khoGiaLoi));
+        try {
+            assertThatThrownBy(() -> service.taiAnh(gui.rawCookie(), () -> new TepTaiLen(webp, "image/webp")))
+                    .isInstanceOf(AuthProviderUnavailableException.class);
+        } finally {
+            jdbcTemplate.execute("ALTER TABLE se214.anh_bang_chung DROP CONSTRAINT IF EXISTS zz_ep_loi_cho_don");
+        }
+
+        assertThat(kho.tonTai(khoa.get())).isFalse();
+        assertThat(jdbcTemplate.queryForList("SELECT id FROM se214.anh_bang_chung WHERE nguoi_tai_id = ?",
+                UUID.class, gui.taiKhoan().getId())).isEmpty();
     }
 
     private UUID taoAnhBangChungTam(UUID nguoiTaiId) {

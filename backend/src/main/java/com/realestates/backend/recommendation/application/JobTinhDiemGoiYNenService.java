@@ -39,8 +39,8 @@ import org.springframework.stereotype.Service;
  * Service thực thi tác vụ nền tính điểm gợi ý bất động sản (Background Recommendation Job)
  * với cơ chế:
  * - Chu kỳ chạy mỗi phút (Job 1 phút)
- * - Cập nhật phần thay đổi (Incremental / Delta - Chỉ tính người có thay đổi)
- * - Khóa phân tán Lease (SDD-23 - CAS update, kiểm hai tiến trình chống đụng độ)
+ * - Cập nhật phần thay đổi (Incremental / Delta - checkpoint bền vững last_processed_at & watermark)
+ * - Khóa phân tán Lease + fencing token + gia hạn heartbeat nền (SDD-23)
  * - Retry khi gặp lỗi tạm thời (Thử lại có giới hạn)
  * - Fallback hợp lệ khi job gặp sự cố (AC-03.2 & AC-03.3 - Gần trước, mới sau).
  */
@@ -52,9 +52,10 @@ public class JobTinhDiemGoiYNenService implements TrangThaiJobGoiYPort {
     public static final Duration CUA_SO_CAP_NHAT_MAC_DINH_5_PHUT = Duration.ofMinutes(5);
     public static final Duration CUA_SO_LICH_SU_MAC_DINH_30_NGAY = Duration.ofDays(30);
     public static final Duration THOI_HAN_LEASE_MAC_DINH = Duration.ofMinutes(2);
+    public static final Duration CHU_KY_GIA_HAN_LEASE_MAC_DINH = Duration.ofSeconds(30);
     public static final int SO_LAN_RETRY_MAC_DINH = 3;
     public static final long THOI_GIAN_CHO_RETRY_MS_MAC_DINH = 50L;
-
+    private static final Instant MOC_SAU_CUNG = Instant.parse("9999-12-31T23:59:59Z");
     private static final Logger log = LoggerFactory.getLogger(JobTinhDiemGoiYNenService.class);
 
     private final JobLeaseRepository jobLeaseRepository;
@@ -65,9 +66,9 @@ public class JobTinhDiemGoiYNenService implements TrangThaiJobGoiYPort {
     private final Clock clock;
     private final String instanceId;
     private final Duration thoiHanLease;
+    private final Duration chuKyGiaHanLease;
     private final int soLanRetryToiDa;
     private final long thoiGianChoRetryMs;
-    private final long thoiGianHeartbeatMs;
 
     // Watermark lưu thời điểm chạy thành công lần trước để chỉ quét người dùng có thay đổi
     private volatile Instant thoiDiemChayLanTruoc = null;
@@ -147,6 +148,32 @@ public class JobTinhDiemGoiYNenService implements TrangThaiJobGoiYPort {
                 clock,
                 instanceId,
                 THOI_HAN_LEASE_MAC_DINH,
+                CHU_KY_GIA_HAN_LEASE_MAC_DINH,
+                SO_LAN_RETRY_MAC_DINH,
+                0L
+        );
+    }
+
+    public JobTinhDiemGoiYNenService(
+            JobLeaseRepository jobLeaseRepository,
+            LichSuXemRepository lichSuXemRepository,
+            DiemGoiYRepository diemGoiYRepository,
+            KiemTraTinChoGoiYPort kiemTraTinPort,
+            ThuatToanTinhDiemGoiY thuatToanTinhDiem,
+            Clock clock,
+            String instanceId,
+            Duration chuKyGiaHanLease
+    ) {
+        this(
+                jobLeaseRepository,
+                lichSuXemRepository,
+                diemGoiYRepository,
+                kiemTraTinPort,
+                thuatToanTinhDiem,
+                clock,
+                instanceId,
+                THOI_HAN_LEASE_MAC_DINH,
+                chuKyGiaHanLease,
                 SO_LAN_RETRY_MAC_DINH,
                 0L
         );
@@ -173,9 +200,9 @@ public class JobTinhDiemGoiYNenService implements TrangThaiJobGoiYPort {
                 clock,
                 instanceId,
                 thoiHanLease,
+                CHU_KY_GIA_HAN_LEASE_MAC_DINH,
                 soLanRetryToiDa,
-                thoiGianChoRetryMs,
-                -1L
+                thoiGianChoRetryMs
         );
     }
 
@@ -188,9 +215,9 @@ public class JobTinhDiemGoiYNenService implements TrangThaiJobGoiYPort {
             Clock clock,
             String instanceId,
             Duration thoiHanLease,
+            Duration chuKyGiaHanLease,
             int soLanRetryToiDa,
-            long thoiGianChoRetryMs,
-            long thoiGianHeartbeatMs
+            long thoiGianChoRetryMs
     ) {
         this.jobLeaseRepository = Objects.requireNonNull(jobLeaseRepository, "jobLeaseRepository không được null");
         this.lichSuXemRepository = Objects.requireNonNull(lichSuXemRepository, "lichSuXemRepository không được null");
@@ -200,11 +227,11 @@ public class JobTinhDiemGoiYNenService implements TrangThaiJobGoiYPort {
         this.clock = Objects.requireNonNull(clock, "clock không được null");
         this.instanceId = instanceId != null ? instanceId : UUID.randomUUID().toString();
         this.thoiHanLease = thoiHanLease != null ? thoiHanLease : THOI_HAN_LEASE_MAC_DINH;
+        this.chuKyGiaHanLease = (chuKyGiaHanLease != null && !chuKyGiaHanLease.isZero() && !chuKyGiaHanLease.isNegative())
+                ? chuKyGiaHanLease
+                : CHU_KY_GIA_HAN_LEASE_MAC_DINH;
         this.soLanRetryToiDa = Math.max(1, soLanRetryToiDa);
         this.thoiGianChoRetryMs = Math.max(0, thoiGianChoRetryMs);
-        this.thoiGianHeartbeatMs = thoiGianHeartbeatMs > 0
-                ? thoiGianHeartbeatMs
-                : Math.max(10L, Math.min(this.thoiHanLease.toMillis() / 3, 15_000L));
     }
 
     public String getInstanceId() {
@@ -223,26 +250,7 @@ public class JobTinhDiemGoiYNenService implements TrangThaiJobGoiYPort {
 
     @Override
     public boolean isDangKichHoatFallback() {
-        try {
-            if (jobLeaseRepository.isFallbackActive(TEN_JOB)) {
-                return true;
-            }
-            if (dangKichHoatFallback) {
-                Instant localFailedAt = thoiDiemLoiGanNhat;
-                Optional<Instant> lastProcessedAt = jobLeaseRepository.findLastProcessedAt(TEN_JOB);
-                if (lastProcessedAt.isPresent()
-                        && (localFailedAt == null || !lastProcessedAt.get().isBefore(localFailedAt))) {
-                    dangKichHoatFallback = false;
-                    thoiDiemLoiGanNhat = null;
-                    thongDiepLoiGanNhat = null;
-                    return false;
-                }
-                return true;
-            }
-            return false;
-        } catch (RuntimeException ex) {
-            return dangKichHoatFallback;
-        }
+        return dangKichHoatFallback;
     }
 
     @Override
@@ -262,193 +270,137 @@ public class JobTinhDiemGoiYNenService implements TrangThaiJobGoiYPort {
     }
 
     /**
-     * Thực hiện chu kỳ chạy tính điểm nền theo yêu cầu S2-10:
-     * - Giành khóa phân tán Lease (SDD-23).
-     * - Chỉ quét và tính toán điểm cho người dùng CÓ THAY ĐỔI tương tác.
+     * Thực hiện chu kỳ chạy tính điểm nền theo yêu cầu S2-10 & SDD-23:
+     * - Giành khóa phân tán Lease với fencing token và gia hạn heartbeat nền.
+     * - Quét phần thay đổi dựa trên checkpoint bền vững last_processed_at, watermark và hàng đợi chờ tính.
      * - Áp dụng cơ chế Retry khi gặp lỗi tạm thời.
      * - Kích hoạt Fallback hợp lệ ("Gần trước, mới sau") khi các lần Retry thất bại.
      */
     public KetQuaChayJob chayJobTinhDiemNen(Duration cuaSoCapNhatTuongTac) {
-        Instant now = clock.instant();
-
-        // 1. Giành quyền sở hữu Distributed Lease với retry có giới hạn nếu kho lease lỗi tạm thời
-        String activeToken = null;
-        int soLanThuLease = 0;
-        Exception loiLeaseCuoi = null;
-        while (soLanThuLease < soLanRetryToiDa) {
-            try {
-                var tokenOpt = jobLeaseRepository.acquireLeaseToken(TEN_JOB, instanceId, thoiHanLease, now);
-                if (tokenOpt.isEmpty()) {
-                    log.info("Tiến trình {} bỏ qua nhịp chạy vì lease đang thuộc về tiến trình khác", instanceId);
-                    return new KetQuaChayJob(false, 0, 0, "Lease đang được giữ bởi tiến trình khác", 0, false);
-                }
-                activeToken = tokenOpt.get();
-                break;
-            } catch (Exception ex) {
-                soLanThuLease++;
-                loiLeaseCuoi = ex;
-                log.warn("Tiến trình {} lấy lease thất bại lần {}/{}: {}",
-                        instanceId, soLanThuLease, soLanRetryToiDa, ex.getMessage());
-                if (soLanThuLease < soLanRetryToiDa && thoiGianChoRetryMs > 0) {
-                    try {
-                        Thread.sleep(thoiGianChoRetryMs);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
-                }
-            }
-        }
-
-        if (activeToken == null) {
-            this.dangKichHoatFallback = true;
-            this.thoiDiemLoiGanNhat = now;
-            this.thongDiepLoiGanNhat = loiLeaseCuoi != null ? loiLeaseCuoi.getMessage() : "Không thể truy cập kho lease";
-            try {
-                jobLeaseRepository.recordAcquireFailure(TEN_JOB, instanceId, now);
-            } catch (Exception ignored) {
-            }
-            return new KetQuaChayJob(
-                    false,
-                    0,
-                    0,
-                    "Không thể lấy lease sau " + soLanThuLease + " lần thử: " + thongDiepLoiGanNhat,
-                    soLanThuLease,
-                    true
-            );
-        }
-
-        // 2. Thực thi nghiệp vụ (bao gồm đọc checkpoint) trong phạm vi Retry sau khi đã lấy token
         int soLanThuDaThucHien = 0;
         Exception loiCuoiCung = null;
+        Instant thoiDiemLoiCuoiCung = null;
+        boolean daGhiLoiDungChung = false;
 
         while (soLanThuDaThucHien < soLanRetryToiDa) {
-            final String tokenForRun = activeToken;
-            AtomicBoolean lostLeaseHeartbeat = new AtomicBoolean(false);
-            ScheduledExecutorService heartbeatExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread thread = new Thread(r, "goi-y-lease-heartbeat-" + instanceId);
-                thread.setDaemon(true);
-                return thread;
-            });
-            ScheduledFuture<?> heartbeatFuture = heartbeatExecutor.scheduleAtFixedRate(() -> {
-                try {
-                    if (!jobLeaseRepository.renewLeaseWithToken(TEN_JOB, tokenForRun, thoiHanLease, clock.instant())) {
-                        lostLeaseHeartbeat.set(true);
-                    }
-                } catch (Exception ex) {
-                    log.warn("Tiến trình {} gia hạn heartbeat lease thất bại: {}", instanceId, ex.getMessage());
-                }
-            }, thoiGianHeartbeatMs, thoiGianHeartbeatMs, TimeUnit.MILLISECONDS);
-            try {
-                if (!jobLeaseRepository.renewLeaseWithToken(TEN_JOB, activeToken, thoiHanLease, clock.instant())) {
-                    log.warn("Tiến trình {} mất quyền giữ lease khi gia hạn", instanceId);
-                    return new KetQuaChayJob(false, 0, 0, "Mất quyền giữ lease khi gia hạn", soLanThuDaThucHien, false);
-                }
+            Instant thoiDiemBatDau = clock.instant();
+            String leaseToken = null;
+            ScheduledExecutorService heartbeatScheduler = null;
+            ScheduledFuture<?> heartbeatFuture = null;
 
-                // Đọc hàng đợi phiên bản trước khi chốt mốc trên để không bỏ sót lượt xem xuất hiện trước khi đọc hàng đợi
+            try {
+                // 1. Cố gắng giành lease với fencing token
+                Optional<String> leaseTokenOpt = jobLeaseRepository.acquireLeaseToken(
+                        TEN_JOB,
+                        instanceId,
+                        thoiHanLease,
+                        thoiDiemBatDau
+                );
+
+                if (leaseTokenOpt.isEmpty()) {
+                    log.info("Tiến trình {} bỏ qua nhịp chạy vì lease đang thuộc về tiến trình khác", instanceId);
+                    return new KetQuaChayJob(false, 0, 0, "Lease đang được giữ bởi tiến trình khác", soLanThuDaThucHien, false);
+                }
+                final String activeToken = leaseTokenOpt.get();
+                leaseToken = activeToken;
+
+                // Gia hạn lease định kỳ theo thời gian ngay cả khi một truy vấn đọc DB bị chậm
+                AtomicBoolean leaseMatTrongNen = new AtomicBoolean(false);
+                long intervalMs = Math.max(1L, chuKyGiaHanLease.toMillis());
+                heartbeatScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+                    Thread t = new Thread(r, "goi-y-lease-heartbeat-" + instanceId);
+                    t.setDaemon(true);
+                    return t;
+                });
+                heartbeatFuture = heartbeatScheduler.scheduleWithFixedDelay(() -> {
+                    try {
+                        if (!jobLeaseRepository.renewLeaseWithToken(
+                                TEN_JOB, activeToken, thoiHanLease, clock.instant())) {
+                            leaseMatTrongNen.set(true);
+                        }
+                    } catch (Exception ex) {
+                        log.warn("Lỗi khi gia hạn lease nền cho job {}: {}", TEN_JOB, ex.getMessage());
+                    }
+                }, intervalMs, intervalMs, TimeUnit.MILLISECONDS);
+
+                // 2. Đọc phiên bản hàng đợi trước khi chốt mốc trên (now) để mọi dấu đã đọc đều nằm trong phạm vi tính
                 Map<UUID, Long> taiKhoanCanTinhTuDiem = diemGoiYRepository.findTaiKhoanCanTinhLai();
                 Map<UUID, Long> taiKhoanCanTinhTuXem = lichSuXemRepository.findTaiKhoanCanTinhDiem();
-                Instant mocTrenQuet = clock.instant();
-                if (mocTrenQuet.isBefore(now)) {
-                    mocTrenQuet = now;
-                }
-                final Instant mocKetThuc = mocTrenQuet;
+                Instant now = clock.instant();
 
-                // Xác định phạm vi quét thay đổi từ checkpoint bền vững trong kho dùng chung
+                Optional<Instant> mocXuLyCuOpt = jobLeaseRepository.findLastProcessedAt(TEN_JOB);
                 Instant tuThoiDiemQuet;
-                Instant checkpoint = null;
-                if (cuaSoCapNhatTuongTac != null) {
-                    tuThoiDiemQuet = mocKetThuc.minus(cuaSoCapNhatTuongTac);
+                if (mocXuLyCuOpt.isPresent() && mocXuLyCuOpt.get() != null) {
+                    tuThoiDiemQuet = mocXuLyCuOpt.get().isAfter(now) ? now : mocXuLyCuOpt.get();
+                } else if (cuaSoCapNhatTuongTac != null) {
+                    tuThoiDiemQuet = now.minus(cuaSoCapNhatTuongTac);
+                } else if (thoiDiemChayLanTruoc != null) {
+                    tuThoiDiemQuet = thoiDiemChayLanTruoc.isAfter(now) ? now : thoiDiemChayLanTruoc;
                 } else {
-                    checkpoint = jobLeaseRepository.findLastProcessedAt(TEN_JOB).orElse(thoiDiemChayLanTruoc);
-                    if (checkpoint != null) {
-                        tuThoiDiemQuet = checkpoint.isAfter(mocKetThuc) ? mocKetThuc : checkpoint;
-                    } else {
-                        tuThoiDiemQuet = mocKetThuc.minus(CUA_SO_CAP_NHAT_MAC_DINH_1_PHUT);
-                    }
+                    tuThoiDiemQuet = now.minus(CUA_SO_CAP_NHAT_MAC_DINH_5_PHUT);
                 }
 
-                // a. Luôn đưa tài khoản đang chờ trong hàng đợi vào tập cần tính (kể cả lượt đầu)
-                Set<UUID> tapUserId = new LinkedHashSet<>();
-                tapUserId.addAll(taiKhoanCanTinhTuDiem.keySet());
-                tapUserId.addAll(taiKhoanCanTinhTuXem.keySet());
-                if (cuaSoCapNhatTuongTac != null || checkpoint == null || tapUserId.isEmpty()) {
-                    tapUserId.addAll(lichSuXemRepository.findTaiKhoanCoTuongTacTrongKhoang(tuThoiDiemQuet, mocKetThuc));
-                    tapUserId.addAll(diemGoiYRepository.findTaiKhoanCanTinhLaiTrongKhoang(tuThoiDiemQuet, mocKetThuc));
+                Set<UUID> tapUserCanTinh = new LinkedHashSet<>();
+                tapUserCanTinh.addAll(taiKhoanCanTinhTuDiem.keySet());
+                tapUserCanTinh.addAll(taiKhoanCanTinhTuXem.keySet());
+                if ((mocXuLyCuOpt.isEmpty() && thoiDiemChayLanTruoc == null)
+                        || tapUserCanTinh.isEmpty()
+                        || cuaSoCapNhatTuongTac != null) {
+                    tapUserCanTinh.addAll(lichSuXemRepository.findTaiKhoanCoTuongTacTrongKhoang(tuThoiDiemQuet, now));
+                    tapUserCanTinh.addAll(diemGoiYRepository.findTaiKhoanCanTinhLaiTrongKhoang(tuThoiDiemQuet, now));
                 }
+                // Đưa vào tập tính lại các tài khoản có tương tác vừa rời khỏi cửa sổ 30 ngày trong khoảng checkpoint
                 Instant mocHetHanTu = tuThoiDiemQuet.minus(CUA_SO_LICH_SU_MAC_DINH_30_NGAY);
-                Instant mocHetHanDen = mocKetThuc.minus(CUA_SO_LICH_SU_MAC_DINH_30_NGAY);
+                Instant mocHetHanDen = now.minus(CUA_SO_LICH_SU_MAC_DINH_30_NGAY);
                 if (mocHetHanDen.isAfter(mocHetHanTu)) {
-                    tapUserId.addAll(lichSuXemRepository.findTaiKhoanCoTuongTacHetHan30Ngay(mocHetHanTu, mocHetHanDen));
+                    tapUserCanTinh.addAll(lichSuXemRepository.findTaiKhoanCoTuongTacHetHan30Ngay(mocHetHanTu, mocHetHanDen));
                 }
-                List<UUID> danhSachUserId = List.copyOf(tapUserId);
-
-                if (lostLeaseHeartbeat.get()) {
-                    log.warn("Tiến trình {} mất quyền giữ lease trong khi quét hàng đợi", instanceId);
-                    return new KetQuaChayJob(false, 0, 0, "Mất quyền giữ lease khi gia hạn", soLanThuDaThucHien, false);
-                }
+                List<UUID> danhSachUserId = List.copyOf(tapUserCanTinh);
 
                 if (danhSachUserId.isEmpty()) {
-                    boolean checkpointed = jobLeaseRepository.executeWithValidLease(
+                    dungHeartbeat(heartbeatFuture, heartbeatScheduler);
+                    boolean checkpointed = !leaseMatTrongNen.get() && jobLeaseRepository.executeWithValidLease(
                             TEN_JOB,
-                            tokenForRun,
+                            activeToken,
                             clock.instant(),
                             () -> {
-                                if (!jobLeaseRepository.updateLastProcessedAtWithToken(TEN_JOB, tokenForRun, mocKetThuc)) {
+                                if (!jobLeaseRepository.updateLastProcessedAtWithToken(TEN_JOB, activeToken, now)) {
                                     throw new IllegalStateException("Không thể cập nhật checkpoint với lease token hiện tại");
                                 }
                             }
                     );
                     if (!checkpointed) {
-                        log.warn("Tiến trình {} mất quyền giữ lease khi cập nhật checkpoint", instanceId);
                         return new KetQuaChayJob(false, 0, 0, "Mất quyền giữ lease khi cập nhật checkpoint", soLanThuDaThucHien, false);
                     }
-                    thoiDiemChayLanTruoc = mocKetThuc;
-                    dangKichHoatFallback = false;
-                    thoiDiemLoiGanNhat = null;
-                    thongDiepLoiGanNhat = null;
-                    heartbeatFuture.cancel(true);
-                    heartbeatExecutor.shutdownNow();
+                    thoiDiemChayLanTruoc = now;
+                    resetTrangThaiFallback();
                     nhaLeaseAnToan(activeToken);
-                    return new KetQuaChayJob(
-                            true,
-                            0,
-                            0,
-                            "Không có tương tác mới nào trong cửa sổ đã quét",
-                            soLanThuDaThucHien,
-                            false
-                    );
+                    return new KetQuaChayJob(true, 0, 0, "Không có tương tác mới nào trong cửa sổ đã quét", soLanThuDaThucHien, false);
                 }
 
-                // b. Lấy danh sách tin công khai hợp lệ theo BR-01
-                List<ThongTinTinGoiY> danhSachTin = kiemTraTinPort.layDanhSachTinCongKhaiHopLe(null, mocKetThuc);
+                // 3. Lấy danh sách tin công khai hợp lệ (BR-01)
+                List<ThongTinTinGoiY> danhSachTin = kiemTraTinPort.layDanhSachTinCongKhaiHopLe(null, now);
                 Map<UUID, ThongTinTinGoiY> mapTin = danhSachTin.stream()
                         .collect(Collectors.toMap(ThongTinTinGoiY::tinId, t -> t, (t1, t2) -> t1));
 
                 List<DiemGoiY> tatCaDiemMoi = new ArrayList<>();
-                Map<UUID, Long> daTinhTuDiem = new LinkedHashMap<>();
-                Map<UUID, Long> daTinhTuXem = new LinkedHashMap<>();
 
-                // c. Tính toán điểm nền độc lập GPS trong cửa sổ 30 ngày cho người dùng có thay đổi và gia hạn lease trong lúc tính
-                Instant tuThoiDiem30Ngay = mocKetThuc.minus(CUA_SO_LICH_SU_MAC_DINH_30_NGAY);
+                // 4. Tính toán điểm nền độc lập GPS cho từng user trong cửa sổ trượt 30 ngày
+                Instant tuThoiDiem30Ngay = now.minus(CUA_SO_LICH_SU_MAC_DINH_30_NGAY);
                 for (UUID userId : danhSachUserId) {
-                    if (lostLeaseHeartbeat.get()
-                            || !jobLeaseRepository.renewLeaseWithToken(TEN_JOB, activeToken, thoiHanLease, clock.instant())) {
-                        log.warn("Tiến trình {} mất quyền giữ lease trong quá trình tính điểm", instanceId);
+                    if (leaseMatTrongNen.get()) {
                         return new KetQuaChayJob(false, 0, 0, "Mất quyền giữ lease trong quá trình tính điểm", soLanThuDaThucHien, false);
                     }
-                    List<LichSuXem> lichSu30Ngay = lichSuXemRepository.findByTaiKhoanIdTrongKhoang(userId, tuThoiDiem30Ngay, mocKetThuc);
+                    List<LichSuXem> lichSu30Ngay = lichSuXemRepository.findByTaiKhoanIdTrongKhoang(userId, tuThoiDiem30Ngay, now);
                     List<UUID> tinYeuThichIds = diemGoiYRepository.findTinYeuThichByTaiKhoanId(userId);
                     List<LichSuXem> lichSuHopNhat = new ArrayList<>(lichSu30Ngay);
                     for (UUID favTinId : tinYeuThichIds) {
                         if (favTinId != null) {
-                            lichSuHopNhat.add(LichSuXem.taoMoi(userId, favTinId, mocKetThuc));
+                            lichSuHopNhat.add(LichSuXem.taoMoi(userId, favTinId, now));
                         }
                     }
-                    if (lostLeaseHeartbeat.get()) {
-                        log.warn("Tiến trình {} mất quyền giữ lease trong quá trình đọc lịch sử", instanceId);
-                        return new KetQuaChayJob(false, 0, 0, "Mất quyền giữ lease trong quá trình tính điểm", soLanThuDaThucHien, false);
-                    }
+
+                    // Tra cứu thêm thông tin loại BĐS / khu vực cho các tin đã xem/yêu thích nhưng nằm ngoài tập 200 tin ứng viên
                     Map<UUID, ThongTinTinGoiY> mapTinLichSu = new HashMap<>(mapTin);
                     Set<UUID> thieuTinIds = new HashSet<>();
                     for (LichSuXem ls : lichSuHopNhat) {
@@ -459,41 +411,52 @@ public class JobTinhDiemGoiYNenService implements TrangThaiJobGoiYPort {
                     if (!thieuTinIds.isEmpty()) {
                         mapTinLichSu.putAll(kiemTraTinPort.layThongTinTinTheoIds(thieuTinIds));
                     }
-                    ThuatToanTinhDiemGoiY.DiemNhomSoThich hoSoNhom =
-                            thuatToanTinhDiem.tinhDiemNhomSoThich(lichSuHopNhat, mapTinLichSu, mocKetThuc);
 
-                    int daTinhTin = 0;
+                    ThuatToanTinhDiemGoiY.DiemNhomSoThich hoSoNhom =
+                            thuatToanTinhDiem.tinhDiemNhomSoThich(lichSuHopNhat, mapTinLichSu, now);
+
                     for (ThongTinTinGoiY tin : danhSachTin) {
-                        if (lostLeaseHeartbeat.get()
-                                || (daTinhTin > 0 && daTinhTin % 100 == 0
-                                && !jobLeaseRepository.renewLeaseWithToken(TEN_JOB, activeToken, thoiHanLease, clock.instant()))) {
-                            log.warn("Tiến trình {} mất quyền giữ lease trong quá trình tính điểm", instanceId);
-                            return new KetQuaChayJob(false, 0, 0, "Mất quyền giữ lease trong quá trình tính điểm", soLanThuDaThucHien, false);
-                        }
                         BigDecimal diem = thuatToanTinhDiem.tinhDiemNenDocLapViTri(
                                 tin,
                                 hoSoNhom,
-                                mocKetThuc
+                                now
                         );
-                        tatCaDiemMoi.add(new DiemGoiY(userId, tin.tinId(), diem, mocKetThuc));
-                        daTinhTin++;
-                    }
-                    if (!lichSuXemRepository.coTuongTacSau(userId, mocKetThuc)) {
-                        Long verDiem = taiKhoanCanTinhTuDiem.get(userId);
-                        if (verDiem != null) {
-                            daTinhTuDiem.put(userId, verDiem);
-                        }
-                        Long version = taiKhoanCanTinhTuXem.get(userId);
-                        if (version != null) {
-                            daTinhTuXem.put(userId, version);
-                        }
+                        tatCaDiemMoi.add(new DiemGoiY(userId, tin.tinId(), diem, now));
                     }
                 }
 
-                // d. Xác minh lease token trong cùng giao dịch ghi điểm, xóa điểm lỗi thời, xác nhận hàng đợi và cập nhật checkpoint
+                // Chỉ xác nhận những dấu chờ đã được tính đầy đủ đến mốc now (không xóa dấu của dữ liệu phát sinh sau now)
+                Set<UUID> taiKhoanCoDauSauMoc = new HashSet<>(
+                        diemGoiYRepository.findTaiKhoanCanTinhLaiTrongKhoang(now.plusNanos(1), MOC_SAU_CUNG)
+                );
+                Map<UUID, Long> daTinhTuDiem = new LinkedHashMap<>();
+                Map<UUID, Long> daTinhTuXem = new LinkedHashMap<>();
+                for (UUID userId : danhSachUserId) {
+                    boolean coDuLieuChuaTinhSauMoc = taiKhoanCoDauSauMoc.contains(userId)
+                            || !lichSuXemRepository.findByTaiKhoanIdTrongKhoang(userId, now.plusNanos(1), MOC_SAU_CUNG).isEmpty();
+                    if (coDuLieuChuaTinhSauMoc) {
+                        continue;
+                    }
+                    Long verDiem = taiKhoanCanTinhTuDiem.get(userId);
+                    if (verDiem != null) {
+                        daTinhTuDiem.put(userId, verDiem);
+                    }
+                    Long verXem = taiKhoanCanTinhTuXem.get(userId);
+                    if (verXem != null) {
+                        daTinhTuXem.put(userId, verXem);
+                    }
+                }
+
+                // Dừng heartbeat trước khi khóa dòng lease để ghi, tránh tranh chấp khóa với luồng gia hạn nền
+                dungHeartbeat(heartbeatFuture, heartbeatScheduler);
+                if (leaseMatTrongNen.get()) {
+                    return new KetQuaChayJob(false, 0, 0, "Mất quyền giữ lease tại bước ghi", soLanThuDaThucHien, false);
+                }
+
+                // 5. Khóa dòng lease, xác thực fencing token, xóa điểm lỗi thời, ghi điểm mới, xác nhận đã xử lý và tiến mốc checkpoint trong cùng giao dịch
                 boolean ghiThanhCong = jobLeaseRepository.executeWithValidLease(
                         TEN_JOB,
-                        tokenForRun,
+                        activeToken,
                         clock.instant(),
                         () -> {
                             for (UUID userId : danhSachUserId) {
@@ -506,41 +469,54 @@ public class JobTinhDiemGoiYNenService implements TrangThaiJobGoiYPort {
                             if (!daTinhTuXem.isEmpty()) {
                                 lichSuXemRepository.xacNhanDaTinhDiem(daTinhTuXem);
                             }
-                            if (!jobLeaseRepository.updateLastProcessedAtWithToken(TEN_JOB, tokenForRun, mocKetThuc)) {
+                            if (!jobLeaseRepository.updateLastProcessedAtWithToken(TEN_JOB, activeToken, now)) {
                                 throw new IllegalStateException("Không thể cập nhật checkpoint với lease token hiện tại");
                             }
                         }
                 );
                 if (!ghiThanhCong) {
-                    log.warn("Tiến trình {} mất lease trước khi ghi điểm", instanceId);
                     return new KetQuaChayJob(false, 0, 0, "Mất quyền giữ lease tại bước ghi", soLanThuDaThucHien, false);
                 }
 
-                // e. Chốt kết quả xong mới nhả lease riêng biệt (lỗi nhả lease không kích hoạt retry ghi lại điểm)
-                thoiDiemChayLanTruoc = mocKetThuc;
-                dangKichHoatFallback = false;
-                thoiDiemLoiGanNhat = null;
-                thongDiepLoiGanNhat = null;
-                heartbeatFuture.cancel(true);
-                heartbeatExecutor.shutdownNow();
+                thoiDiemChayLanTruoc = now;
+                resetTrangThaiFallback();
                 nhaLeaseAnToan(activeToken);
 
                 return new KetQuaChayJob(
                         true,
                         danhSachUserId.size(),
                         tatCaDiemMoi.size(),
-                        "Tính toán thành công điểm nền cho " + danhSachUserId.size() + " tài khoản có thay đổi",
+                        "Tính toán thành công điểm nền cho " + danhSachUserId.size() + " tài khoản",
                         soLanThuDaThucHien,
                         false
                 );
 
             } catch (Exception ex) {
+                Instant failedAt = clock.instant();
                 soLanThuDaThucHien++;
                 loiCuoiCung = ex;
+                thoiDiemLoiCuoiCung = failedAt;
+                dungHeartbeat(heartbeatFuture, heartbeatScheduler);
+                boolean hetLuotThu = soLanThuDaThucHien >= soLanRetryToiDa;
                 log.warn("Tiến trình {} chạy job thất bại lần {}/{}: {}",
                         instanceId, soLanThuDaThucHien, soLanRetryToiDa, ex.getMessage());
 
-                if (soLanThuDaThucHien < soLanRetryToiDa && thoiGianChoRetryMs > 0) {
+                try {
+                    if (leaseToken != null) {
+                        if (hetLuotThu) {
+                            jobLeaseRepository.recordFailure(TEN_JOB, leaseToken, failedAt);
+                            daGhiLoiDungChung = true;
+                        }
+                        jobLeaseRepository.releaseLeaseWithToken(TEN_JOB, leaseToken, failedAt);
+                    } else if (hetLuotThu) {
+                        jobLeaseRepository.recordAcquireFailure(TEN_JOB, instanceId, failedAt);
+                        daGhiLoiDungChung = true;
+                    }
+                } catch (Exception recordEx) {
+                    log.warn("Không thể ghi nhận trạng thái lỗi hoặc nhả lease cho job {}", TEN_JOB, recordEx);
+                }
+
+                if (!hetLuotThu && thoiGianChoRetryMs > 0) {
                     try {
                         Thread.sleep(thoiGianChoRetryMs);
                     } catch (InterruptedException ie) {
@@ -549,24 +525,24 @@ public class JobTinhDiemGoiYNenService implements TrangThaiJobGoiYPort {
                     }
                 }
             } finally {
-                heartbeatFuture.cancel(true);
-                heartbeatExecutor.shutdownNow();
+                dungHeartbeat(heartbeatFuture, heartbeatScheduler);
             }
         }
 
-        // 4. Khi tất cả các lần Retry đều thất bại -> Lưu trạng thái lỗi dùng chung để mọi instance bật Fallback (AC-03.3)
-        this.dangKichHoatFallback = true;
-        this.thoiDiemLoiGanNhat = now;
-        this.thongDiepLoiGanNhat = loiCuoiCung != null ? loiCuoiCung.getMessage() : "Lỗi không xác định";
-        try {
-            jobLeaseRepository.recordFailure(TEN_JOB, activeToken, now);
-        } catch (Exception ignored) {
+        // Khi tất cả các lần Retry đều thất bại -> Kích hoạt cơ chế Fallback (AC-03.3)
+        Instant failedAtFinal = thoiDiemLoiCuoiCung != null ? thoiDiemLoiCuoiCung : clock.instant();
+        if (!daGhiLoiDungChung) {
+            try {
+                jobLeaseRepository.recordAcquireFailure(TEN_JOB, instanceId, failedAtFinal);
+            } catch (Exception recordEx) {
+                log.warn("Không thể ghi nhận trạng thái lỗi cuối cho job {}", TEN_JOB, recordEx);
+            }
         }
+        this.dangKichHoatFallback = true;
+        this.thoiDiemLoiGanNhat = failedAtFinal;
+        this.thongDiepLoiGanNhat = loiCuoiCung != null ? loiCuoiCung.getMessage() : "Lỗi không xác định";
         log.error("Job tính điểm nền thất bại sau {} lần thử, kích hoạt Fallback: {}",
                 soLanThuDaThucHien, thongDiepLoiGanNhat);
-
-        // Luôn nhả lease an toàn để không giữ khóa khi lỗi
-        nhaLeaseAnToan(activeToken);
 
         return new KetQuaChayJob(
                 false,
@@ -578,40 +554,49 @@ public class JobTinhDiemGoiYNenService implements TrangThaiJobGoiYPort {
         );
     }
 
-    private void nhaLeaseAnToan(String leaseToken) {
-        if (leaseToken == null) {
-            return;
-        }
+    private void nhaLeaseAnToan(String activeToken) {
         try {
-            boolean released = jobLeaseRepository.releaseLeaseWithToken(TEN_JOB, leaseToken, clock.instant());
-            if (!released) {
-                log.warn("Tiến trình {} không thể nhả lease (có thể đã hết hạn hoặc thuộc về tiến trình khác)", instanceId);
-            }
+            jobLeaseRepository.releaseLeaseWithToken(TEN_JOB, activeToken, clock.instant());
         } catch (Exception ex) {
-            log.warn("Lỗi khi nhả lease của tiến trình {}: {}", instanceId, ex.getMessage());
+            log.warn("Đã lưu thành công điểm và checkpoint nhưng lỗi khi nhả lease {} (TTL sẽ tự giải phóng): {}",
+                    TEN_JOB, ex.getMessage());
+        }
+    }
+
+    private static void dungHeartbeat(ScheduledFuture<?> heartbeatFuture, ScheduledExecutorService heartbeatScheduler) {
+        if (heartbeatFuture != null) {
+            heartbeatFuture.cancel(false);
+        }
+        if (heartbeatScheduler != null) {
+            heartbeatScheduler.shutdownNow();
+            try {
+                heartbeatScheduler.awaitTermination(1, TimeUnit.SECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
     /**
      * Chạy job mỗi phút (Job 1 phút - Task S2-10).
-     * Tiếp tục từ checkpoint bền vững của lần chạy trước để không bỏ sót tương tác giữa hai nhịp.
+     * Mặc định quét cửa sổ 1 phút hoặc delta từ lần chạy trước.
      */
     public KetQuaChayJob chayJobMoiPhut() {
-        return chayJobTinhDiemNen(null);
+        return chayJobTinhDiemNen(CUA_SO_CAP_NHAT_MAC_DINH_1_PHUT);
     }
 
     /**
-     * Chạy job cập nhật phần thay đổi dựa theo watermark của lần chạy trước.
+     * Chạy job cập nhật phần thay đổi dựa theo watermark/checkpoint của lần chạy trước.
      */
     public KetQuaChayJob chayJobCapNhatPhanThayDoi() {
         return chayJobTinhDiemNen(null);
     }
 
     /**
-     * Chạy chu kỳ tính điểm nền mặc định (chu kỳ 1 phút theo Task S2-10).
+     * Chạy chu kỳ tính điểm nền mặc định (cập nhật phần thay đổi dựa trên checkpoint last_processed_at).
      */
     public KetQuaChayJob chayJobTinhDiemNen() {
-        return chayJobMoiPhut();
+        return chayJobTinhDiemNen(null);
     }
 
     /**

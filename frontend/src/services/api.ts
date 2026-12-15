@@ -150,6 +150,7 @@ api.interceptors.response.use(
         error.message ||
         "Đã có lỗi xảy ra. Vui lòng thử lại sau.",
       details: responseData?.details,
+      truongLoi: responseData?.truongLoi,
       timestamp: responseData?.timestamp || new Date().toISOString(),
     };
 
