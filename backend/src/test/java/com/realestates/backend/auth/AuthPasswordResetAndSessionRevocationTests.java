@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.realestates.backend.auth.application.AuthLogoutService;
 import com.realestates.backend.auth.application.AuthPasswordResetReconciliationService;
 import com.realestates.backend.auth.application.AuthPasswordResetService;
 import com.realestates.backend.auth.application.AuthSessionMaintenanceService;
@@ -112,6 +113,7 @@ class AuthPasswordResetAndSessionRevocationTests {
         boolean providerUnavailableOnUpdate = false;
         boolean providerUnavailableOnMarker = false;
         boolean rejectPasswordPolicyOnUpdate = false;
+        final List<String> locallyRevokedAccessTokens = new ArrayList<>();
 
         @Override
         public SupabaseRegisteredUser registerUser(String normalizedEmail, String rawPassword, String normalizedHoTen, String normalizedSoDienThoai) {
@@ -168,6 +170,9 @@ class AuthPasswordResetAndSessionRevocationTests {
 
         @Override
         public void revokeProviderSessionLocal(String rawAccessToken) {
+            if (rawAccessToken != null) {
+                locallyRevokedAccessTokens.add(rawAccessToken);
+            }
         }
     }
 
@@ -715,6 +720,73 @@ class AuthPasswordResetAndSessionRevocationTests {
                         .content(jsonReset(tokenHash, "AnotherPassword2026!")))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.maLoi").value("DAT_LAI_DANG_XU_LY"));
+    }
+
+    @Test
+    @DisplayName("TS1-018 / §5.2 bước 2: Tài khoản ở 'dang_dat_lai' quá 30s vẫn trả 409 DAT_LAI_DANG_XU_LY và KHÔNG tự mở gate")
+    void hoanTatDatLaiMatKhau_dangDatLaiQua30Giay_traVe409VaKhongTuMoGate() throws Exception {
+        TaiKhoan account = seedAccount("stale.inprogress@example.com", VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG);
+        UUID existingOp = UUID.randomUUID();
+        Instant olderThan30s = clock.instant().minusSeconds(45);
+        taiKhoanRepository.updateDongBoAuthCas(account.getId(), null, "dang_dat_lai", existingOp, olderThan30s);
+
+        String tokenHash = "recovery-token-stale-dang-dat-lai";
+        supabaseAuthPort.validRecoveryTokenHashes.put(
+                tokenHash,
+                new SupabaseVerifiedIdentity(account.getSupabaseAuthUserId(), account.getEmail(), true, "Test User", "0901234567")
+        );
+
+        String anonymousCsrf = sessionLifecycleAdapter.issueAnonymousCsrfToken();
+
+        mockMvc.perform(post("/api/auth/password/reset")
+                        .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+                        .header(AuthSessionCookieConfig.CSRF_HEADER_NAME, anonymousCsrf)
+                        .cookie(new Cookie(AuthSessionCookieConfig.CSRF_COOKIE_NAME, anonymousCsrf))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(jsonReset(tokenHash, "AnotherPassword2026!")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.maLoi").value("DAT_LAI_DANG_XU_LY"));
+
+        TaiKhoan reloaded = taiKhoanRepository.findById(account.getId()).orElseThrow();
+        assertThat(reloaded.getTrangThaiDongBoAuth()).isEqualTo("dang_dat_lai");
+        assertThat(reloaded.getMaThaoTacAuth()).isEqualTo(existingOp);
+    }
+
+    @Test
+    @DisplayName("TS1-017: Phiên đã thu hồi do reset mật khẩu (dat_lai_mat_khau) không gọi provider local signout khi logout cookie cũ")
+    void phienThuHoiDoReset_khiLogoutCookieCu_khongGoiProviderSignout() throws Exception {
+        TaiKhoan account = seedAccount("reset.logout.skip@example.com", VaiTroTaiKhoan.NGUOI_DUNG, TrangThaiTaiKhoan.HOAT_DONG);
+        ActiveSessionFixture oldSession = seedActiveSession(account, "access-token-before-reset");
+
+        String tokenHash = "recovery-token-logout-skip";
+        supabaseAuthPort.validRecoveryTokenHashes.put(
+                tokenHash,
+                new SupabaseVerifiedIdentity(account.getSupabaseAuthUserId(), account.getEmail(), true, "Test User", "0901234567")
+        );
+
+        String anonymousCsrf = sessionLifecycleAdapter.issueAnonymousCsrfToken();
+        mockMvc.perform(post("/api/auth/password/reset")
+                        .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+                        .header(AuthSessionCookieConfig.CSRF_HEADER_NAME, anonymousCsrf)
+                        .cookie(new Cookie(AuthSessionCookieConfig.CSRF_COOKIE_NAME, anonymousCsrf))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(jsonReset(tokenHash, "ValidNewPass2026!")))
+                .andExpect(status().isOk());
+
+        PhienXacThuc revoked = phienXacThucRepository.findById(oldSession.phien().getId()).orElseThrow();
+        assertThat(revoked.isDaThuHoi()).isTrue();
+        assertThat(revoked.getLyDoThuHoi()).isEqualTo(PhienXacThuc.LY_DO_DAT_LAI_MAT_KHAU);
+        assertThat(revoked.isCanThuHoiProvider()).isFalse();
+
+        AuthLogoutService logoutService = new AuthLogoutService(
+                phienXacThucRepository,
+                sessionLifecycleAdapter,
+                tokenCryptoService,
+                supabaseAuthPort
+        );
+        logoutService.dangXuat(oldSession.rawSessionCookie());
+
+        assertThat(supabaseAuthPort.locallyRevokedAccessTokens).isEmpty();
     }
 
     @Test
