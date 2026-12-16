@@ -93,10 +93,39 @@ public class XuatNguonDoiSoatDocLapAdapter implements XuatNguonDoiSoatDocLapPort
         if (raw == null) {
             return "";
         }
-        boolean needsQuotes = raw.contains(",") || raw.contains("\"") || raw.contains("\n") || raw.contains("\r");
+        String sanitized = voHieuHoaCongThucCsv(raw);
+        boolean needsQuotes = sanitized.contains(",")
+                || sanitized.contains("\"")
+                || sanitized.contains("\n")
+                || sanitized.contains("\r");
         if (!needsQuotes) {
+            return sanitized;
+        }
+        return "\"" + sanitized.replace("\"", "\"\"") + "\"";
+    }
+
+    /**
+     * Vô hiệu hóa CSV/Formula Injection theo khuyến nghị OWASP: tiền tố {@code '} cho các ô mở đầu bằng
+     * {@code =}, {@code +}, {@code -}, {@code @}, {@code \t}, {@code \r} (kể cả khi đứng sau khoảng trắng/xuống dòng mở đầu).
+     */
+    private static String voHieuHoaCongThucCsv(String raw) {
+        if (raw.isEmpty()) {
             return raw;
         }
-        return "\"" + raw.replace("\"", "\"\"") + "\"";
+        if (laKyTuMoDauCongThucCsv(raw.charAt(0))) {
+            return "'" + raw;
+        }
+        int idx = 0;
+        while (idx < raw.length() && (raw.charAt(idx) == ' ' || raw.charAt(idx) == '\n')) {
+            idx++;
+        }
+        if (idx < raw.length() && laKyTuMoDauCongThucCsv(raw.charAt(idx))) {
+            return "'" + raw;
+        }
+        return raw;
+    }
+
+    private static boolean laKyTuMoDauCongThucCsv(char ch) {
+        return ch == '=' || ch == '+' || ch == '-' || ch == '@' || ch == '\t' || ch == '\r';
     }
 }
