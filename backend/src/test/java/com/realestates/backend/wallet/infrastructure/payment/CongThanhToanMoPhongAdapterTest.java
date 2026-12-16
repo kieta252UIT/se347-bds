@@ -470,6 +470,172 @@ class CongThanhToanMoPhongAdapterTest {
             assertNotNull(failure, "Phải chặn khởi động khi trộn profile prod với dev và dùng khóa mẫu");
             assertInstanceOf(IllegalStateException.class, failure);
         });
+
+        // 5. Review PR #42 [P1]: Chặn khởi động khi mode=mo_phong nhưng khóa hiện tại thiếu/rỗng/khoảng trắng (kể cả khi có khóa cũ)
+        yamlRunner.withPropertyValues(
+                "PAYMENT_GATEWAY_MODE=mo_phong",
+                "app.payment.simulator-store-path=" + tempDir.resolve("blocked-missing-secret.json")
+        ).run(ctx -> {
+            Throwable failure = ctx.getStartupFailure();
+            assertNotNull(failure, "Phải chặn khởi động khi bật mode=mo_phong mà thiếu PAYMENT_WEBHOOK_SECRET");
+            assertInstanceOf(IllegalStateException.class, failure);
+        });
+
+        yamlRunner.withPropertyValues(
+                "app.payment.mode=mo_phong",
+                "app.payment.webhook-secret=",
+                "app.payment.simulator-store-path=" + tempDir.resolve("blocked-empty-secret.json")
+        ).run(ctx -> {
+            Throwable failure = ctx.getStartupFailure();
+            assertNotNull(failure, "Phải chặn khởi động khi mode=mo_phong với webhook-secret rỗng");
+            assertInstanceOf(IllegalStateException.class, failure);
+        });
+
+        yamlRunner.withPropertyValues(
+                "app.payment.mode=mo_phong",
+                "app.payment.webhook-secret=   ",
+                "app.payment.previous-webhook-secret=" + String.join("-", "old", "rotation", "secret", "val"),
+                "app.payment.simulator-store-path=" + tempDir.resolve("blocked-whitespace-with-prev.json")
+        ).run(ctx -> {
+            Throwable failure = ctx.getStartupFailure();
+            assertNotNull(failure, "Phải chặn khởi động khi mode=mo_phong và khóa hiện tại chỉ có khoảng trắng dù đã có previous-webhook-secret");
+            assertInstanceOf(IllegalStateException.class, failure);
+        });
+
+        yamlRunner.withPropertyValues(
+                "spring.profiles.active=test",
+                "app.payment.mode=mo_phong",
+                "app.payment.webhook-secret=",
+                "app.payment.previous-webhook-secret=" + String.join("-", "old", "test", "rotation", "val"),
+                "app.payment.simulator-store-path=" + tempDir.resolve("blocked-test-empty-secret.json")
+        ).run(ctx -> {
+            Throwable failure = ctx.getStartupFailure();
+            assertNotNull(failure, "Kể cả ở profile test cũng phải chặn khởi động khi chủ động xóa trống webhook-secret trong mode=mo_phong");
+            assertInstanceOf(IllegalStateException.class, failure);
+        });
+
+        // 6. Chế độ unconfigured vẫn hoạt động bình thường với khóa rỗng
+        yamlRunner.withPropertyValues(
+                "app.payment.mode=unconfigured",
+                "app.payment.webhook-secret="
+        ).run(ctx -> {
+            assertNull(ctx.getStartupFailure());
+            CongThanhToanPort port = ctx.getBean(CongThanhToanPort.class);
+            assertInstanceOf(CongThanhToanChuaCauHinhAdapter.class, port);
+            CongThanhToanProperties props = ctx.getBean(CongThanhToanProperties.class);
+            assertTrue(props.thieuKhoaWebhookHienTai());
+        });
+
+        // 7. Bật mode=mo_phong với khóa riêng hợp lệ ngoài local/dev/test -> khởi động sạch, ký & xác minh callback thành công
+        Path customStorePath = tempDir.resolve("custom-secret-store.json");
+        String customSecret = String.join("-", "custom", "nondefault", "sim", "secret");
+        yamlRunner.withPropertyValues(
+                "PAYMENT_GATEWAY_MODE=mo_phong",
+                "PAYMENT_WEBHOOK_SECRET=" + customSecret,
+                "app.payment.simulator-store-path=" + customStorePath
+        ).run(ctx -> {
+            assertNull(ctx.getStartupFailure());
+            CongThanhToanPort port = ctx.getBean(CongThanhToanPort.class);
+            assertInstanceOf(CongThanhToanMoPhongAdapter.class, port);
+            CongThanhToanMoPhongAdapter simAdapter = (CongThanhToanMoPhongAdapter) port;
+            CongThanhToanProperties props = ctx.getBean(CongThanhToanProperties.class);
+            assertEquals(customSecret, props.getWebhookSecret());
+            assertFalse(props.dangDungKhoaMacDinhMoPhong());
+
+            Instant now = Instant.now();
+            simAdapter.xacNhanDuLieuDayDuTuMoc(now.minusSeconds(300));
+            simAdapter.taoHoacTraCuuPhienThanhToan(new YeuCauTaoPhienThanhToan(
+                    "NAP-CUSTOM-1", "INT-CUSTOM-1", UUID.randomUUID(), new BigDecimal("200000"), "VND",
+                    now.minusSeconds(120), now.plusSeconds(180), "Kiểm thử khóa riêng hợp lệ", null
+            ));
+            ThongBaoCallbackTho cb = simAdapter.taoCallbackGiaLap(
+                    "NAP-CUSTOM-1", KichBanGiaLapCallback.DUNG_HAN,
+                    new TuyChonGiaLapCallback(now.minusSeconds(60), now.minusSeconds(30), null, null, null, null, null, null)
+            );
+            KetQuaXacMinhCallback kq = simAdapter.xacMinhNguonVaTraCuuKhoanThu(cb);
+            assertTrue(kq.hopLe());
+            assertEquals("NAP-CUSTOM-1", kq.bangChung().maYeuCauNap());
+
+            NguonDoiSoatDocLap nguon = simAdapter.layNguonThuTienDocLapTheoKy(now.minusSeconds(300), now.plusSeconds(300));
+            assertEquals(TrangThaiNguonDoiSoat.SAN_SANG, nguon.trangThaiNguon());
+            assertEquals(1, nguon.tongSoKhoanThuThanhCong());
+            assertTrue(nguon.danhSachKhoanThu().getFirst().daGuiCallback());
+        });
+    }
+
+    @Test
+    @DisplayName("Review PR #42 [P1]: Ký callback thất bại không được ghi khoản thu mới hoặc đánh dấu daGuiCallback=true vào sổ sau restart")
+    void kyCallbackThatBaiKhongGhiKhoanThuHoacCoDaGuiCallbackSaiSauRestart() {
+        Path storePath = tempDir.resolve("sign-failure-store.json");
+        Instant tuLuc = T0.minusSeconds(300);
+        Instant denLuc = T0.plusSeconds(300);
+
+        CongThanhToanProperties blankSecretProps = new CongThanhToanProperties();
+        blankSecretProps.setMode(CongThanhToanProperties.MODE_MO_PHONG);
+        blankSecretProps.setProviderCode("cong_mo_phong_se214");
+        blankSecretProps.setWebhookSecret("");
+        blankSecretProps.setSimulatorStorePath(storePath.toString());
+
+        CongThanhToanMoPhongAdapter adapterKhoaTrong = new CongThanhToanMoPhongAdapter(
+                blankSecretProps, Clock.fixed(T0, ZoneOffset.UTC));
+        adapterKhoaTrong.xacNhanDuLieuDayDuTuMoc(tuLuc);
+        adapterKhoaTrong.taoHoacTraCuuPhienThanhToan(taoYeuCauMau("NAP-SIGN-FAIL-1", "INT-SIGN-FAIL-1", "200000"));
+
+        // Trường hợp A: Chưa có khoản thu -> mọi kịch bản tạo callback thành công bị lỗi ký đều KHÔNG được ghi sổ
+        for (KichBanGiaLapCallback kichBan : List.of(
+                KichBanGiaLapCallback.DUNG_HAN,
+                KichBanGiaLapCallback.THANH_TOAN_TRONG_HAN_CALLBACK_MUON,
+                KichBanGiaLapCallback.THANH_TOAN_QUA_HAN,
+                KichBanGiaLapCallback.TRUNG_LAP
+        )) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> adapterKhoaTrong.taoCallbackGiaLap("NAP-SIGN-FAIL-1", kichBan));
+        }
+
+        // Khởi tạo lại adapter từ cùng tệp sổ -> tuyệt đối không xuất hiện khoản thu hay cờ daGuiCallback=true
+        CongThanhToanMoPhongAdapter afterRestartA = new CongThanhToanMoPhongAdapter(
+                blankSecretProps, Clock.fixed(T0.plusSeconds(10), ZoneOffset.UTC));
+        assertTrue(afterRestartA.traCuuBangChungThuTien("NAP-SIGN-FAIL-1", null).isEmpty());
+        NguonDoiSoatDocLap reconA = afterRestartA.layNguonThuTienDocLapTheoKy(tuLuc, denLuc);
+        assertEquals(TrangThaiNguonDoiSoat.SAN_SANG, reconA.trangThaiNguon());
+        assertEquals(0, reconA.tongSoKhoanThuThanhCong());
+        assertTrue(reconA.danhSachKhoanThu().isEmpty());
+
+        // Trường hợp B: Đã có khoản thu với daGuiCallback=false -> gọi ký callback bị lỗi vẫn giữ nguyên daGuiCallback=false sau restart
+        afterRestartA.taoHoacTraCuuPhienThanhToan(taoYeuCauMau("NAP-SIGN-FAIL-2", "INT-SIGN-FAIL-2", "200000"));
+        afterRestartA.ghiNhanThuTienDocLapKhongGuiCallback("NAP-SIGN-FAIL-2", T0.minusSeconds(20), "Mất callback ban đầu");
+
+        assertThrows(IllegalArgumentException.class,
+                () -> afterRestartA.taoCallbackGiaLap("NAP-SIGN-FAIL-2", KichBanGiaLapCallback.DUNG_HAN));
+
+        CongThanhToanMoPhongAdapter afterRestartB = new CongThanhToanMoPhongAdapter(
+                blankSecretProps, Clock.fixed(T0.plusSeconds(20), ZoneOffset.UTC));
+        NguonDoiSoatDocLap reconB = afterRestartB.layNguonThuTienDocLapTheoKy(tuLuc, denLuc);
+        assertEquals(TrangThaiNguonDoiSoat.SAN_SANG, reconB.trangThaiNguon());
+        assertEquals(1, reconB.tongSoKhoanThuThanhCong());
+        assertEquals("NAP-SIGN-FAIL-2", reconB.danhSachKhoanThu().getFirst().maYeuCauNap());
+        assertFalse(reconB.danhSachKhoanThu().getFirst().daGuiCallback(),
+                "Khi ký callback thất bại, không được lật cờ daGuiCallback sang true");
+
+        // Khi cấp khóa hợp lệ và tạo callback thành công -> lúc đó mới lật daGuiCallback=true (giữ đúng 1 khoản thu, không nhân đôi)
+        CongThanhToanProperties validSecretProps = new CongThanhToanProperties();
+        validSecretProps.setMode(CongThanhToanProperties.MODE_MO_PHONG);
+        validSecretProps.setProviderCode("cong_mo_phong_se214");
+        validSecretProps.setWebhookSecret(properties.getWebhookSecret());
+        validSecretProps.setSimulatorStorePath(storePath.toString());
+
+        CongThanhToanMoPhongAdapter recovered = new CongThanhToanMoPhongAdapter(
+                validSecretProps, Clock.fixed(T0.plusSeconds(30), ZoneOffset.UTC));
+        ThongBaoCallbackTho signedCallback = recovered.taoCallbackGiaLap("NAP-SIGN-FAIL-2", KichBanGiaLapCallback.DUNG_HAN);
+        assertTrue(recovered.xacMinhNguonVaTraCuuKhoanThu(signedCallback).hopLe());
+
+        CongThanhToanMoPhongAdapter afterRestartC = new CongThanhToanMoPhongAdapter(
+                validSecretProps, Clock.fixed(T0.plusSeconds(40), ZoneOffset.UTC));
+        NguonDoiSoatDocLap reconC = afterRestartC.layNguonThuTienDocLapTheoKy(tuLuc, denLuc);
+        assertEquals(1, reconC.tongSoKhoanThuThanhCong());
+        assertEquals("NAP-SIGN-FAIL-2", reconC.danhSachKhoanThu().getFirst().maYeuCauNap());
+        assertTrue(reconC.danhSachKhoanThu().getFirst().daGuiCallback(),
+                "Sau khi tạo callback có chữ ký thành công, cờ daGuiCallback phải được cập nhật thành true");
     }
 
     @Test

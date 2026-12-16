@@ -35,7 +35,7 @@ Theo `ADR-0004`, `ADR-0005`, `ADR-0015` và `SDD-30`, thành phần thanh toán 
    - Chặn tạo phiên với `CONG_THANH_TOAN_CHUA_CAU_HINH`;
    - Từ chối mọi callback với `CONG_CHUA_CAU_HINH_BI_MAT`;
    - Trả `TrangThaiNguonDoiSoat.THIEU_NGUON` khi đối soát (không bao giờ báo khớp giả).
-   - Chế độ mặc định `mo_phong` kèm khóa mẫu `mo-phong-local-only` chỉ kích hoạt trong profile phát triển/kiểm thử (`local`, `dev`, `test`) và không trùng với `prod`/`production`/`staging`/`stage`. `CongThanhToanFallbackConfig` chặn khởi động ứng dụng (`IllegalStateException`) nếu phát hiện dùng `DEFAULT_SIMULATOR_WEBHOOK_SECRET` ngoài môi trường phát triển/kiểm thử.
+   - Chế độ mặc định `mo_phong` kèm khóa mẫu `mo-phong-local-only` chỉ kích hoạt trong profile phát triển/kiểm thử (`local`, `dev`, `test`) và không trùng với `prod`/`production`/`staging`/`stage`. `CongThanhToanFallbackConfig` chặn khởi động ứng dụng (`IllegalStateException`) nếu phát hiện dùng `DEFAULT_SIMULATOR_WEBHOOK_SECRET` ngoài môi trường phát triển/kiểm thử, hoặc khi bật `app.payment.mode = mo_phong` nhưng `app.payment.webhook-secret` thiếu/rỗng/chỉ gồm khoảng trắng (kể cả khi đã cấu hình `previous-webhook-secret`). Trong `CongThanhToanMoPhongAdapter`, callback luôn được ký thành công trước khi ghi khoản thu và cờ `daGuiCallback = true` vào sổ đối soát độc lập.
 4. Khi chủ dự án chốt `OPEN-01` về sau, chỉ cần bổ sung một adapter mới hiện thực `CongThanhToanPort` dùng Spring `RestClient` (`SDD-21`), không sửa mã Domain/Application.
 
 ---

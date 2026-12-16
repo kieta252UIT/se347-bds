@@ -635,14 +635,10 @@ public class CongThanhToanMoPhongAdapter implements CongThanhToanPort {
                 Instant thoiDiemKy = opt.thoiDiemKyCallback() != null
                         ? opt.thoiDiemKyCallback()
                         : thoiDiemThu.plusSeconds(2);
-                KhoanThuNoiBo khoanThu = ghiHoacLayKhoanThuThanhCong(
-                        phien, opt.maThuTienCongTuyChinh(), thoiDiemThu, true,
+                yield taoWebhookThanhCongVaLuuSo(
+                        phien, opt.maThuTienCongTuyChinh(), thoiDiemThu, thoiDiemKy, maSuKien,
                         NHAN_MO_PHONG + " Thanh toán thành công trong hạn 5 phút"
                 );
-                yield dongGoiWebhookHopLe(khoanThu.maYeuCauNap(), khoanThu.maThuTienCong(), phien.maPhienCong(),
-                        khoanThu.soTienVnd(), DoiChieuKhoanThuNapVi.DON_VI_TIEN_TE_CHUAN,
-                        TrangThaiKetQuaCong.THANH_CONG, khoanThu.thoiDiemThanhToanTaiCong(), null,
-                        thoiDiemKy, maSuKien, false, NguonXacNhanThanhToan.WEBHOOK_CONG_THANH_TOAN);
             }
             case THANH_TOAN_TRONG_HAN_CALLBACK_MUON -> {
                 Instant thoiDiemThu = opt.thoiDiemThanhToanTaiCong() != null
@@ -651,14 +647,10 @@ public class CongThanhToanMoPhongAdapter implements CongThanhToanPort {
                 Instant thoiDiemKy = opt.thoiDiemKyCallback() != null
                         ? opt.thoiDiemKyCallback()
                         : phien.hanThanhToan().plusSeconds(600);
-                KhoanThuNoiBo khoanThu = ghiHoacLayKhoanThuThanhCong(
-                        phien, opt.maThuTienCongTuyChinh(), thoiDiemThu, true,
+                yield taoWebhookThanhCongVaLuuSo(
+                        phien, opt.maThuTienCongTuyChinh(), thoiDiemThu, thoiDiemKy, maSuKien,
                         NHAN_MO_PHONG + " Thanh toán trong hạn nhưng callback gửi muộn"
                 );
-                yield dongGoiWebhookHopLe(khoanThu.maYeuCauNap(), khoanThu.maThuTienCong(), phien.maPhienCong(),
-                        khoanThu.soTienVnd(), DoiChieuKhoanThuNapVi.DON_VI_TIEN_TE_CHUAN,
-                        TrangThaiKetQuaCong.THANH_CONG, khoanThu.thoiDiemThanhToanTaiCong(), null,
-                        thoiDiemKy, maSuKien, false, NguonXacNhanThanhToan.WEBHOOK_CONG_THANH_TOAN);
             }
             case THANH_TOAN_QUA_HAN -> {
                 Instant thoiDiemThu = opt.thoiDiemThanhToanTaiCong() != null
@@ -667,33 +659,20 @@ public class CongThanhToanMoPhongAdapter implements CongThanhToanPort {
                 Instant thoiDiemKy = opt.thoiDiemKyCallback() != null
                         ? opt.thoiDiemKyCallback()
                         : thoiDiemThu.plusSeconds(3);
-                KhoanThuNoiBo khoanThu = ghiHoacLayKhoanThuThanhCong(
-                        phien, opt.maThuTienCongTuyChinh(), thoiDiemThu, true,
+                yield taoWebhookThanhCongVaLuuSo(
+                        phien, opt.maThuTienCongTuyChinh(), thoiDiemThu, thoiDiemKy, maSuKien,
                         NHAN_MO_PHONG + " Thanh toán thực sự quá hạn 5 phút tại cổng"
                 );
-                yield dongGoiWebhookHopLe(khoanThu.maYeuCauNap(), khoanThu.maThuTienCong(), phien.maPhienCong(),
-                        khoanThu.soTienVnd(), DoiChieuKhoanThuNapVi.DON_VI_TIEN_TE_CHUAN,
-                        TrangThaiKetQuaCong.THANH_CONG, khoanThu.thoiDiemThanhToanTaiCong(), null,
-                        thoiDiemKy, maSuKien, false, NguonXacNhanThanhToan.WEBHOOK_CONG_THANH_TOAN);
             }
             case TRUNG_LAP -> {
-                String maThuDaCo = maThuThanhCongTheoMaYeuCau.get(phien.maYeuCauNap());
-                KhoanThuNoiBo khoanThu = maThuDaCo != null
-                        ? soThuTienDocLapTheoMaThu.get(maThuDaCo)
-                        : ghiHoacLayKhoanThuThanhCong(
-                                phien,
-                                opt.maThuTienCongTuyChinh(),
-                                opt.thoiDiemThanhToanTaiCong() != null
-                                        ? opt.thoiDiemThanhToanTaiCong()
-                                        : phien.taoLuc().plusSeconds(60),
-                                true,
-                                NHAN_MO_PHONG + " Thanh toán thành công (chuẩn bị gửi lặp callback)"
-                        );
+                Instant thoiDiemThu = opt.thoiDiemThanhToanTaiCong() != null
+                        ? opt.thoiDiemThanhToanTaiCong()
+                        : phien.taoLuc().plusSeconds(60);
                 Instant thoiDiemKy = opt.thoiDiemKyCallback() != null ? opt.thoiDiemKyCallback() : clock.instant();
-                yield dongGoiWebhookHopLe(khoanThu.maYeuCauNap(), khoanThu.maThuTienCong(), phien.maPhienCong(),
-                        khoanThu.soTienVnd(), DoiChieuKhoanThuNapVi.DON_VI_TIEN_TE_CHUAN,
-                        TrangThaiKetQuaCong.THANH_CONG, khoanThu.thoiDiemThanhToanTaiCong(), null,
-                        thoiDiemKy, maSuKien, false, NguonXacNhanThanhToan.WEBHOOK_CONG_THANH_TOAN);
+                yield taoWebhookThanhCongVaLuuSo(
+                        phien, opt.maThuTienCongTuyChinh(), thoiDiemThu, thoiDiemKy, maSuKien,
+                        NHAN_MO_PHONG + " Thanh toán thành công (chuẩn bị gửi lặp callback)"
+                );
             }
             case SAI_CHU_KY -> {
                 Instant thoiDiemThu = opt.thoiDiemThanhToanTaiCong() != null
@@ -911,7 +890,49 @@ public class CongThanhToanMoPhongAdapter implements CongThanhToanPort {
         });
     }
 
+    /**
+     * Đóng gói và ký callback thành công trước, chỉ lưu khoản thu và cờ {@code daGuiCallback=true}
+     * vào sổ độc lập sau khi tạo callback có chữ ký thành công.
+     */
+    private ThongBaoCallbackTho taoWebhookThanhCongVaLuuSo(
+            PhienCongNoiBo phien,
+            String maThuTuyChinh,
+            Instant thoiDiemThu,
+            Instant thoiDiemKy,
+            String maSuKien,
+            String ghiChu
+    ) {
+        KhoanThuNoiBo ungVien = chuanBiKhoanThuThanhCong(phien, maThuTuyChinh, thoiDiemThu, true, ghiChu);
+        ThongBaoCallbackTho callback = dongGoiWebhookHopLe(
+                ungVien.maYeuCauNap(),
+                ungVien.maThuTienCong(),
+                phien.maPhienCong(),
+                ungVien.soTienVnd(),
+                DoiChieuKhoanThuNapVi.DON_VI_TIEN_TE_CHUAN,
+                TrangThaiKetQuaCong.THANH_CONG,
+                ungVien.thoiDiemThanhToanTaiCong(),
+                null,
+                thoiDiemKy,
+                maSuKien,
+                false,
+                NguonXacNhanThanhToan.WEBHOOK_CONG_THANH_TOAN
+        );
+        luuKhoanThuThanhCongSauKhiChuanBi(ungVien);
+        return callback;
+    }
+
     private KhoanThuNoiBo ghiHoacLayKhoanThuThanhCong(
+            PhienCongNoiBo phien,
+            String maThuTuyChinh,
+            Instant thoiDiemThanhToan,
+            boolean daGuiCallback,
+            String ghiChu
+    ) {
+        KhoanThuNoiBo ungVien = chuanBiKhoanThuThanhCong(phien, maThuTuyChinh, thoiDiemThanhToan, daGuiCallback, ghiChu);
+        return luuKhoanThuThanhCongSauKhiChuanBi(ungVien);
+    }
+
+    private KhoanThuNoiBo chuanBiKhoanThuThanhCong(
             PhienCongNoiBo phien,
             String maThuTuyChinh,
             Instant thoiDiemThanhToan,
@@ -929,7 +950,9 @@ public class CongThanhToanMoPhongAdapter implements CongThanhToanPort {
                                     + " đã gắn với mã thu tiền " + existing.maThuTienCong()
                     );
                 }
-                return existing;
+                return (!existing.daGuiCallback() && daGuiCallback)
+                        ? existing.voiDaGuiCallback(true)
+                        : existing;
             }
         }
         String maThuMoi = (maThuTuyChinh != null && !maThuTuyChinh.isBlank())
@@ -944,7 +967,7 @@ public class CongThanhToanMoPhongAdapter implements CongThanhToanPort {
             );
         }
 
-        KhoanThuNoiBo moi = new KhoanThuNoiBo(
+        return new KhoanThuNoiBo(
                 maThuMoi,
                 phien.maYeuCauNap(),
                 phien.maPhienCong(),
@@ -955,29 +978,39 @@ public class CongThanhToanMoPhongAdapter implements CongThanhToanPort {
                 daGuiCallback,
                 ghiChu
         );
+    }
+
+    private KhoanThuNoiBo luuKhoanThuThanhCongSauKhiChuanBi(KhoanThuNoiBo ungVien) {
+        KhoanThuNoiBo hienTai = soThuTienDocLapTheoMaThu.get(ungVien.maThuTienCong());
+        if (hienTai != null && hienTai.equals(ungVien)
+                && ungVien.maThuTienCong().equals(maThuThanhCongTheoMaYeuCau.get(ungVien.maYeuCauNap()))) {
+            return hienTai;
+        }
 
         Instant clockNow = clock.instant();
         Instant mocHienTai = mocBatDauDuLieuDayDu.get();
         Instant mocMoi = mocHienTai != null
                 ? mocHienTai
-                : (thoiDiemThanhToan.isAfter(clockNow) ? thoiDiemThanhToan : clockNow);
+                : (ungVien.thoiDiemThanhToanTaiCong().isAfter(clockNow)
+                        ? ungVien.thoiDiemThanhToanTaiCong()
+                        : clockNow);
 
-        List<KhoanThuNoiBo> khoanThuListMoi = new ArrayList<>(soThuTienDocLapTheoMaThu.values());
-        khoanThuListMoi.add(moi);
+        Map<String, KhoanThuNoiBo> banSaoThuTien = new LinkedHashMap<>(soThuTienDocLapTheoMaThu);
+        banSaoThuTien.put(ungVien.maThuTienCong(), ungVien);
         KhoLuuTruMoPhong snapshotMoi = new KhoLuuTruMoPhong(
                 mocMoi,
                 trangThaiNguonDoiSoat.get(),
                 lyDoThieuNguonDoiSoat.get(),
                 List.copyOf(phienTheoMaYeuCau.values()),
-                khoanThuListMoi
+                new ArrayList<>(banSaoThuTien.values())
         );
         // Ghi tệp thành công trước rồi mới cập nhật trạng thái dùng chung trong RAM (chống mất dữ liệu khi retry sau lỗi I/O)
         luuRaKhoDocLap(snapshotMoi);
 
-        soThuTienDocLapTheoMaThu.put(maThuMoi, moi);
-        maThuThanhCongTheoMaYeuCau.put(phien.maYeuCauNap(), maThuMoi);
+        soThuTienDocLapTheoMaThu.put(ungVien.maThuTienCong(), ungVien);
+        maThuThanhCongTheoMaYeuCau.put(ungVien.maYeuCauNap(), ungVien.maThuTienCong());
         mocBatDauDuLieuDayDu.set(mocMoi);
-        return moi;
+        return ungVien;
     }
 
     private ThongBaoCallbackTho dongGoiWebhookHopLe(

@@ -40,6 +40,10 @@ public class CongThanhToanProperties {
         return laKhoaMacDinhMoPhong(webhookSecret) || laKhoaMacDinhMoPhong(previousWebhookSecret);
     }
 
+    public boolean thieuKhoaWebhookHienTai() {
+        return webhookSecret == null || webhookSecret.isBlank();
+    }
+
     public static boolean laKhoaMacDinhMoPhong(String secret) {
         return secret != null && DEFAULT_SIMULATOR_WEBHOOK_SECRET.equals(secret.trim());
     }

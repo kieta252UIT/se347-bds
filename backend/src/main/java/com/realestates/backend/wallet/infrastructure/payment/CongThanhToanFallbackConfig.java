@@ -19,6 +19,8 @@ import org.springframework.core.env.Environment;
  *    hệ thống nạp {@link CongThanhToanChuaCauHinhAdapter} thay vì âm thầm giả lập tiền thật.
  * 2. Chặn khởi động nếu phát hiện sử dụng {@link CongThanhToanProperties#DEFAULT_SIMULATOR_WEBHOOK_SECRET}
  *    ngoài các profile phát triển/kiểm thử ({@code local}, {@code dev}, {@code test}) hoặc khi có profile triển khai.
+ * 3. Chặn khởi động nếu bật {@code mode=mo_phong} nhưng khóa webhook hiện tại ({@code webhook-secret})
+ *    thiếu, rỗng hoặc chỉ gồm khoảng trắng (kể cả khi đã cấu hình {@code previous-webhook-secret}).
  */
 @Configuration
 @EnableConfigurationProperties
@@ -45,6 +47,15 @@ public class CongThanhToanFallbackConfig {
                                 + "(CongThanhToanProperties.DEFAULT_SIMULATOR_WEBHOOK_SECRET) "
                                 + "ngoài các profile phát triển/kiểm thử (local, dev, test). "
                                 + "Hãy cấu hình PAYMENT_WEBHOOK_SECRET riêng hoặc giữ PAYMENT_GATEWAY_MODE=unconfigured."
+                );
+            }
+            if (CongThanhToanProperties.MODE_MO_PHONG.equals(properties.getNormalizedMode())
+                    && properties.thieuKhoaWebhookHienTai()) {
+                throw new IllegalStateException(
+                        "Chế độ cổng thanh toán mô phỏng (app.payment.mode=mo_phong) yêu cầu khóa webhook hiện tại "
+                                + "(app.payment.webhook-secret / PAYMENT_WEBHOOK_SECRET) không được thiếu, rỗng hoặc chỉ chứa khoảng trắng "
+                                + "(kể cả khi đã cấu hình previous-webhook-secret). "
+                                + "Hãy cấu hình PAYMENT_WEBHOOK_SECRET hợp lệ hoặc giữ PAYMENT_GATEWAY_MODE=unconfigured."
                 );
             }
         };

@@ -64,6 +64,7 @@ app:
   payment:
     # OPEN-01 chưa chốt nhà cung cấp thanh toán thật: cấu hình mặc định chạy fail-closed (unconfigured)
     # và để trống khóa bí mật để tránh lộ secret mẫu trên staging/production.
+    # Khi chủ động bật PAYMENT_GATEWAY_MODE=mo_phong ngoài profile local/dev/test, bắt buộc đặt PAYMENT_WEBHOOK_SECRET riêng không rỗng.
     # Trên môi trường phát triển/kiểm thử (profile local/dev/test), cổng [MÔ PHỎNG] và khóa mẫu được bật tự động.
     mode: ${PAYMENT_GATEWAY_MODE:unconfigured}
     provider-code: ${PAYMENT_PROVIDER_CODE:cong_mo_phong_se214}
