@@ -8,21 +8,24 @@ import org.springframework.stereotype.Component;
 /**
  * Cấu hình cổng thanh toán nạp ví (S3-02, OPEN-01).
  *
- * Giá trị mặc định sử dụng chế độ {@code mo_phong} vì OPEN-01 chưa chốt nhà cung cấp thực tế.
+ * Cấu hình mặc định chạy fail-closed ({@code unconfigured}) với {@code webhookSecret} rỗng để tránh
+ * vô tình dùng khóa mẫu trên staging/production. Chế độ giả lập {@code mo_phong} và khóa mẫu cục bộ
+ * chỉ được bật mặc định trên các profile phát triển/kiểm thử ({@code local}, {@code dev}, {@code test}).
  * Không ghi khóa bí mật {@code webhookSecret} hoặc {@code previousWebhookSecret} vào log hay phản hồi API.
  */
 @Component
 @ConfigurationProperties(prefix = "app.payment")
 public class CongThanhToanProperties {
 
+    public static final String MODE_UNCONFIGURED = "unconfigured";
     public static final String MODE_MO_PHONG = "mo_phong";
     public static final String DEFAULT_PROVIDER_CODE = "cong_mo_phong_se214";
     public static final String DEFAULT_SIMULATOR_BASE_URL = "https://localhost/mo-phong-cong-thanh-toan";
     public static final String DEFAULT_SIMULATOR_WEBHOOK_SECRET = "mo-phong-local-only";
 
-    private String mode = MODE_MO_PHONG;
+    private String mode = MODE_UNCONFIGURED;
     private String providerCode = DEFAULT_PROVIDER_CODE;
-    private String webhookSecret = DEFAULT_SIMULATOR_WEBHOOK_SECRET;
+    private String webhookSecret = "";
     private String previousWebhookSecret = "";
     private String simulatorBaseUrl = DEFAULT_SIMULATOR_BASE_URL;
     private String simulatorStorePath = "";
@@ -30,7 +33,15 @@ public class CongThanhToanProperties {
     private long signatureMaxAgeSeconds = 0L;
 
     public String getNormalizedMode() {
-        return mode == null || mode.isBlank() ? MODE_MO_PHONG : mode.trim().toLowerCase(Locale.ROOT);
+        return mode == null || mode.isBlank() ? MODE_UNCONFIGURED : mode.trim().toLowerCase(Locale.ROOT);
+    }
+
+    public boolean dangDungKhoaMacDinhMoPhong() {
+        return laKhoaMacDinhMoPhong(webhookSecret) || laKhoaMacDinhMoPhong(previousWebhookSecret);
+    }
+
+    public static boolean laKhoaMacDinhMoPhong(String secret) {
+        return secret != null && DEFAULT_SIMULATOR_WEBHOOK_SECRET.equals(secret.trim());
     }
 
     public String getNormalizedSimulatorBaseUrl() {

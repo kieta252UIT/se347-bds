@@ -62,11 +62,12 @@ app:
   map:
     mode: ${MAP_PROVIDER_MODE:sandbox}
   payment:
-    # OPEN-01 chưa chốt nhà cung cấp thanh toán thật: mặc định chạy cổng giả lập có nhãn [MÔ PHỎNG].
-    # Đặt PAYMENT_GATEWAY_MODE=unconfigured để kích hoạt chế độ fail-closed khi chưa tích hợp cổng thật.
-    mode: ${PAYMENT_GATEWAY_MODE:mo_phong}
+    # OPEN-01 chưa chốt nhà cung cấp thanh toán thật: cấu hình mặc định chạy fail-closed (unconfigured)
+    # và để trống khóa bí mật để tránh lộ secret mẫu trên staging/production.
+    # Trên môi trường phát triển/kiểm thử (profile local/dev/test), cổng [MÔ PHỎNG] và khóa mẫu được bật tự động.
+    mode: ${PAYMENT_GATEWAY_MODE:unconfigured}
     provider-code: ${PAYMENT_PROVIDER_CODE:cong_mo_phong_se214}
-    webhook-secret: ${PAYMENT_WEBHOOK_SECRET:mo-phong-local-only}
+    webhook-secret: ${PAYMENT_WEBHOOK_SECRET:}
     previous-webhook-secret: ${PAYMENT_WEBHOOK_PREVIOUS_SECRET:}
     simulator-base-url: ${PAYMENT_SIMULATOR_BASE_URL:https://localhost/mo-phong-cong-thanh-toan}
     signature-max-future-skew-seconds: ${PAYMENT_SIGNATURE_MAX_FUTURE_SKEW_SECONDS:300}
@@ -89,3 +90,15 @@ supabase:
   auth-read-timeout-ms: ${SUPABASE_AUTH_READ_TIMEOUT_MS:10000}
   storage-bucket: ${SUPABASE_STORAGE_BUCKET:anh-tin}
   report-storage-bucket: ${SUPABASE_REPORT_STORAGE_BUCKET:anh-bang-chung}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: (local | dev | test) & !prod & !production & !staging & !stage
+
+app:
+  payment:
+    # Chỉ bật mặc định cổng giả lập [MÔ PHỎNG] và khóa mẫu cục bộ trên các profile phát triển/kiểm thử.
+    mode: ${PAYMENT_GATEWAY_MODE:mo_phong}
+    webhook-secret: ${PAYMENT_WEBHOOK_SECRET:mo-phong-local-only}

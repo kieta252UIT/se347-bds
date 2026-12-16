@@ -63,7 +63,7 @@ import tools.jackson.databind.ObjectMapper;
  *    trùng lặp, sai chữ ký, sai mã yêu cầu, sai số tiền, sai VND, thất bại, hủy và mất callback.
  */
 @Component
-@ConditionalOnProperty(prefix = "app.payment", name = "mode", havingValue = "mo_phong", matchIfMissing = true)
+@ConditionalOnProperty(prefix = "app.payment", name = "mode", havingValue = "mo_phong", matchIfMissing = false)
 public class CongThanhToanMoPhongAdapter implements CongThanhToanPort {
 
     public static final String NHAN_MO_PHONG = "[MÔ PHỎNG]";
