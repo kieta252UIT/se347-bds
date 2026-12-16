@@ -31,10 +31,11 @@ Theo `ADR-0004`, `ADR-0005`, `ADR-0015` và `SDD-30`, thành phần thanh toán 
 
 1. `OPEN-01` vẫn ở trạng thái **Quyết định sau**: hệ thống không tự ấn định VNPay/MoMo/ZaloPay/Stripe hay giả lập giao dịch tiền thật.
 2. Mọi đầu ra của `CongThanhToanMoPhongAdapter` (`ThongTinNhaCungCapCong`, `KetQuaPhienThanhToan`, `BangChungThuTienCong`, `NguonDoiSoatDocLap`, `KhoanThuDoiSoatDocLap`, file JSON/CSV đối soát) đều bắt buộc gắn cờ `laMoPhong = true` và nhãn **`[MÔ PHỎNG]`**.
-3. Khi chuyển `app.payment.mode` sang giá trị khác `mo_phong` (ví dụ `unconfigured` hoặc tên cổng thật chưa có adapter triển khai), `CongThanhToanFallbackConfig` tự kích hoạt **`CongThanhToanChuaCauHinhAdapter` (fail-closed)**:
+3. Cấu hình mặc định toàn cục (`application.yaml` gốc, dùng cho staging/production khi không gắn profile phát triển) chạy **fail-closed** (`app.payment.mode = unconfigured`, `app.payment.webhook-secret = ""`), kích hoạt **`CongThanhToanChuaCauHinhAdapter`**:
    - Chặn tạo phiên với `CONG_THANH_TOAN_CHUA_CAU_HINH`;
    - Từ chối mọi callback với `CONG_CHUA_CAU_HINH_BI_MAT`;
    - Trả `TrangThaiNguonDoiSoat.THIEU_NGUON` khi đối soát (không bao giờ báo khớp giả).
+   - Chế độ mặc định `mo_phong` kèm khóa mẫu `mo-phong-local-only` chỉ kích hoạt trong profile phát triển/kiểm thử (`local`, `dev`, `test`) và không trùng với `prod`/`production`/`staging`/`stage`. `CongThanhToanFallbackConfig` chặn khởi động ứng dụng (`IllegalStateException`) nếu phát hiện dùng `DEFAULT_SIMULATOR_WEBHOOK_SECRET` ngoài môi trường phát triển/kiểm thử, hoặc khi bật `app.payment.mode = mo_phong` nhưng `app.payment.webhook-secret` thiếu/rỗng/chỉ gồm khoảng trắng (kể cả khi đã cấu hình `previous-webhook-secret`). Trong `CongThanhToanMoPhongAdapter`, callback luôn được ký thành công trước khi ghi khoản thu và cờ `daGuiCallback = true` vào sổ đối soát độc lập.
 4. Khi chủ dự án chốt `OPEN-01` về sau, chỉ cần bổ sung một adapter mới hiện thực `CongThanhToanPort` dùng Spring `RestClient` (`SDD-21`), không sửa mã Domain/Application.
 
 ---
@@ -111,7 +112,7 @@ Theo `ADR-0004`, `ADR-0005`, `ADR-0015` và `SDD-30`, thành phần thanh toán 
 - Hỗ trợ chuyển trạng thái `THIEU_NGUON` / `LOI_KET_NOI_CONG` (`datTrangThaiNguonDoiSoat(...)`) để `S3-10` và `S3-12` kiểm chứng bất biến `AC-13.2`: **thiếu nguồn cổng bắt buộc ghi `co_sai_lech`, không bao giờ báo `khop_hoan_toan`**.
 - Xuất đầy đủ 2 định dạng chuẩn độc lập qua `XuatNguonDoiSoatDocLapPort`:
   - `xuatJson(nguon)` — JSON chứa đầy đủ siêu dữ liệu (`maNguon`, `tenNguon`, `laMoPhong`, `nhanMoPhong`, `tuLuc`, `denLuc`, `mocChot`, `trangThaiNguon`, `checksumSha256`) và `danhSachKhoanThu`;
-  - `xuatCsv(nguon)` — CSV tuân thủ chặt **RFC-4180** (bắt đầu ngay bằng dòng tiêu đề 11 cột, phân tách bản ghi bằng `CRLF`, escape chuẩn dấu phẩy/ngoặc kép/xuống dòng, bảo toàn cột `la_mo_phong` và `nhan_nguon` chứa `[MÔ PHỎNG]`).
+  - `xuatCsv(nguon)` — CSV tuân thủ chặt **RFC-4180** (bắt đầu ngay bằng dòng tiêu đề 11 cột, phân tách bản ghi bằng `CRLF`, escape chuẩn dấu phẩy/ngoặc kép/xuống dòng, bảo toàn cột `la_mo_phong` và `nhan_nguon` chứa `[MÔ PHỎNG]`) đồng thời vô hiệu hóa **CSV/Formula Injection** (gắn tiền tố `'` cho các ô bắt đầu bằng `=`, `+`, `-`, `@`, `\t`, `\r`, kể cả sau khoảng trắng/xuống dòng mở đầu).
 
 ---
 
