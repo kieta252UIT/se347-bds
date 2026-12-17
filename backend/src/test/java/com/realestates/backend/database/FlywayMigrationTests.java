@@ -1183,6 +1183,14 @@ class FlywayMigrationTests {
         reject("23514", napSql.formatted(UUID.randomUUID(), vi, "NAP-3", "y-3", 20000, "2026-12-15T10:06:00Z"));
         reject("23505", napSql.formatted(UUID.randomUUID(), vi, "NAP-4", "y-1", 20000, "2026-12-15T10:05:00Z"));
 
+        // TS3-007: thanh toán đúng mốc han_thanh_toan vẫn trong hạn, sau mốc một giây mới là quá hạn.
+        String thanhToanSql = "UPDATE se214.yeu_cau_nap_vi SET thoi_diem_thanh_toan_tai_cong='%s' WHERE ma_yeu_cau_nap='NAP-1'";
+        String quaHanSql = "SELECT thanh_toan_qua_han::text FROM se214.yeu_cau_nap_vi WHERE ma_yeu_cau_nap='NAP-1'";
+        execute(thanhToanSql.formatted("2026-12-15T10:05:00Z"));
+        assertThat(queryString(quaHanSql)).isEqualTo("false");
+        execute(thanhToanSql.formatted("2026-12-15T10:05:01Z"));
+        assertThat(queryString(quaHanSql)).isEqualTo("true");
+
         // AC-12.1: chỉ chủ giao dịch gửi; tối đa một phiếu chờ mỗi giao dịch gốc.
         String phieuSql = """
                 INSERT INTO se214.khieu_nai_giao_dich(id,nguoi_gui_id,vi_id,giao_dich_goc_id,ly_do,ma_y_dinh,du_lieu_bam)

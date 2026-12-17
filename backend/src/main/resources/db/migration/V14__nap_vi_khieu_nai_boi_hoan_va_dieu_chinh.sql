@@ -34,7 +34,7 @@ CREATE TABLE se214.yeu_cau_nap_vi (
     ma_thu_tien_cong text CHECK (ma_thu_tien_cong IS NULL OR btrim(ma_thu_tien_cong) <> ''),
     thoi_diem_thanh_toan_tai_cong timestamptz,
     thanh_toan_qua_han boolean GENERATED ALWAYS AS (
-        COALESCE(thoi_diem_thanh_toan_tai_cong >= han_thanh_toan, false)
+        COALESCE(thoi_diem_thanh_toan_tai_cong > han_thanh_toan, false)
     ) STORED,
     giao_dich_vi_id uuid UNIQUE,
     cap_nhat_luc timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
