@@ -21,15 +21,16 @@ public interface YeuCauNapViRepository {
     ) {
     }
 
-    Optional<YeuCauNapVi> findByTaiKhoanIdAndMaYDinh(UUID taiKhoanId, String maYDinh);
+    Optional<YeuCauNapVi> findByViIdAndMaYDinh(UUID viId, String maYDinh);
     Optional<YeuCauNapVi> findByIdAndTaiKhoanId(UUID id, UUID taiKhoanId);
+    Optional<UUID> findTaiKhoanIdByMaYeuCauNap(String maYeuCauNap);
     Optional<YeuCauNapVi> findByIdForUpdate(UUID id);
     Optional<YeuCauNapVi> findByMaYeuCauNapForUpdate(String maYeuCauNap);
     Trang danhSach(UUID taiKhoanId, String trangThai, long offset, int limit);
     void them(YeuCauNapVi yeuCau);
     void capNhat(YeuCauNapVi yeuCau);
     void ghiSuKien(SuKienThanhToan suKien);
-    int dongHetHan(Instant moc, int limit);
+    List<YeuCauNapVi> findDangChoDaHetHan(Instant moc, int limit);
 
     default <T> T thucThiTrongKhoa(Supplier<T> action) {
         return action.get();

@@ -98,7 +98,7 @@ class NapViApplicationServiceTest {
         assertThatThrownBy(() -> api.taoYeuCau(COOKIE, KEY, request))
                 .isInstanceOfSatisfying(CongThanhToanKhongKhaDungException.class,
                         ex -> assertThat(ex.getMaLoi()).isEqualTo("CONG_THANH_TOAN_TAM_GIAN_DOAN"));
-        var dat = deposits.findByTaiKhoanIdAndMaYDinh(owner, KEY).orElseThrow();
+        var dat = deposits.findByViIdAndMaYDinh(wallets.findByTaiKhoanId(owner).orElseThrow().id(), KEY).orElseThrow();
         assertThat(dat.giuCho()).isNull();
         assertThat(api.taoYeuCau(COOKIE, KEY, request).yeuCau().id()).isEqualTo(dat.id());
     }
@@ -110,7 +110,7 @@ class NapViApplicationServiceTest {
             throw new AssertionError("Giả lập tiến trình dừng trước khi ghi kết quả cổng");
         }).thenAnswer(call -> phien(call.getArgument(0)));
         assertThatThrownBy(() -> service(now).taoYeuCau(COOKIE, KEY, request)).isInstanceOf(AssertionError.class);
-        UUID id = deposits.findByTaiKhoanIdAndMaYDinh(owner, KEY).orElseThrow().id();
+        UUID id = deposits.findByViIdAndMaYDinh(wallets.findByTaiKhoanId(owner).orElseThrow().id(), KEY).orElseThrow().id();
 
         var phatLai = service(now.plusSeconds(60)).taoYeuCau(COOKIE, KEY, request);
         assertThat(phatLai.yeuCau().id()).isEqualTo(id);

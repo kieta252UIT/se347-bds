@@ -3,6 +3,8 @@ package com.realestates.backend.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.spy;
@@ -34,6 +36,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
@@ -111,6 +114,10 @@ class PostgreSqlNapViIntegrationTests {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             return invocation.callRealMethod();
         }).when(gateway).xacMinhNguonVaTraCuuKhoanThu(any());
+        doAnswer(invocation -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            return invocation.callRealMethod();
+        }).when(gateway).traCuuBangChungThuTien(any(), isNull());
     }
 
     @ParameterizedTest
@@ -136,13 +143,87 @@ class PostgreSqlNapViIntegrationTests {
         var ghiNhan = apiSauHan.chiTiet(cookie, tao.id());
         assertThat(ghiNhan.trangThai()).isEqualTo("thanh_cong");
         assertThat(ghiNhan.thanhToanQuaHan()).isEqualTo(thuQuaHan);
-        assertThat(ghiNhan.lyDoDongPhien()).isNull();
+        assertThat(ghiNhan.lyDoDongPhien()).isEqualTo("het_han");
         assertThat(ghiNhan.soDuViHienTaiVnd()).isEqualTo(10000L);
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM se214.su_kien_thanh_toan WHERE yeu_cau_nap_vi_id = ? AND ma_su_kien_webhook = ?
                 """, Integer.class, tao.id(), callback.maSuKienWebhook())).isEqualTo(2);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM se214.flyway_schema_history WHERE version = '14' AND success",
-                Integer.class)).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void workerPhucHoiMatWebhookVaCongViMotLan(boolean thuQuaHan) {
+        var api = service(deposits, now);
+        var tao = api.taoYeuCau(cookie, KEY, new TaoYeuCauNapViRequest(10000L, null)).yeuCau();
+        var callback = gateway.taoCallbackGiaLap(tao.maYeuCauNap(), thuQuaHan
+                ? KichBanGiaLapCallback.THANH_TOAN_QUA_HAN
+                : KichBanGiaLapCallback.THANH_TOAN_TRONG_HAN_CALLBACK_MUON);
+        var worker = service(deposits, callback.thoiDiemTiepNhan());
+        worker.dongYeuCauHetHan();
+        worker.dongYeuCauHetHan();
+
+        var ghiNhan = worker.chiTiet(cookie, tao.id());
+        assertThat(ghiNhan.trangThai()).isEqualTo("thanh_cong");
+        assertThat(ghiNhan.thanhToanQuaHan()).isEqualTo(thuQuaHan);
+        assertThat(ghiNhan.lyDoDongPhien()).isNull();
+        assertThat(ghiNhan.soDuViHienTaiVnd()).isEqualTo(10000L);
+        var yeuCau = deposits.findByIdAndTaiKhoanId(tao.id(), owner).orElseThrow();
+        assertThat(ledger.findByViId(yeuCau.viId())).singleElement()
+                .satisfies(gd -> assertThat(gd.id()).isEqualTo(yeuCau.ketQua().giaoDichViId()));
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM se214.su_kien_thanh_toan
+                WHERE yeu_cau_nap_vi_id = ? AND hanh_dong = 'CONG_VI_MOT_LAN' AND ma_su_kien_webhook IS NULL
+                """, Integer.class, tao.id())).isEqualTo(1);
+        assertThat(gui(worker, callback).daGhiNhanTruocDo()).isTrue();
+    }
+
+    @Test
+    void workerVaWebhookChayDongThoiChiCongMotLan() throws Exception {
+        var api = service(deposits, now);
+        var tao = api.taoYeuCau(cookie, KEY, new TaoYeuCauNapViRequest(10000L, null)).yeuCau();
+        var callback = gateway.taoCallbackGiaLap(tao.maYeuCauNap(), KichBanGiaLapCallback.THANH_TOAN_QUA_HAN);
+        var sauHan = service(deposits, callback.thoiDiemTiepNhan());
+        var daTraCuu = new CyclicBarrier(2);
+        doAnswer(invocation -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            var bangChung = invocation.callRealMethod();
+            daTraCuu.await(5, TimeUnit.SECONDS);
+            return bangChung;
+        }).when(gateway).traCuuBangChungThuTien(eq(tao.maYeuCauNap()), isNull());
+        doAnswer(invocation -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            var ketQua = invocation.callRealMethod();
+            daTraCuu.await(5, TimeUnit.SECONDS);
+            return ketQua;
+        }).when(gateway).xacMinhNguonVaTraCuuKhoanThu(any());
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var worker = executor.submit(sauHan::dongYeuCauHetHan);
+            var webhook = executor.submit(() -> gui(sauHan, callback));
+            assertThat(webhook.get(10, TimeUnit.SECONDS).trangThaiGiaoDich()).isEqualTo("thanh_cong");
+            worker.get(10, TimeUnit.SECONDS);
+        }
+        var wallet = wallets.findByTaiKhoanId(owner).orElseThrow();
+        assertThat(wallet.soDuVnd()).isEqualByComparingTo("10000");
+        assertThat(ledger.findByViId(wallet.id())).hasSize(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM se214.su_kien_thanh_toan
+                WHERE yeu_cau_nap_vi_id = ? AND hanh_dong = 'CONG_VI_MOT_LAN'
+                """, Integer.class, tao.id())).isEqualTo(1);
+    }
+
+    @Test
+    void workerGiuYeuCauChoKhiCongLoiVaTraCuuLai() {
+        var api = service(deposits, now);
+        var tao = api.taoYeuCau(cookie, KEY, new TaoYeuCauNapViRequest(10000L, null)).yeuCau();
+        var worker = service(deposits, tao.hanThanhToan());
+        doThrow(new IllegalStateException("Lỗi kết nối thử nghiệm")).doCallRealMethod()
+                .when(gateway).traCuuBangChungThuTien(eq(tao.maYeuCauNap()), isNull());
+
+        worker.dongYeuCauHetHan();
+        assertThat(worker.chiTiet(cookie, tao.id()).trangThai()).isEqualTo("cho_thanh_toan");
+        worker.dongYeuCauHetHan();
+        assertThat(worker.chiTiet(cookie, tao.id()).trangThai()).isEqualTo("da_huy");
     }
 
     @Test

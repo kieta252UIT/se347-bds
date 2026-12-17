@@ -33,14 +33,17 @@ public record YeuCauNapVi(
             Instant thoiDiemThanhToanTaiCong,
             Instant thoiDiemGhiNhan,
             boolean thanhToanQuaHan,
-            String lyDoDongPhien
+            String lyDoDongPhien,
+            UUID giaoDichViId
     ) {
         public static KetQua trangThai(String trangThai, String lyDo) {
-            return new KetQua(trangThai, null, null, null, false, lyDo);
+            return new KetQua(trangThai, null, null, null, false, lyDo, null);
         }
 
-        public static KetQua thanhCong(String maThu, Instant thanhToanLuc, Instant ghiNhanLuc, boolean quaHan) {
-            return new KetQua(TRANG_THAI_THANH_CONG, maThu, thanhToanLuc, ghiNhanLuc, quaHan, null);
+        public static KetQua thanhCong(
+                String maThu, Instant thanhToanLuc, Instant ghiNhanLuc, boolean quaHan, String lyDoDongPhien, UUID giaoDichViId
+        ) {
+            return new KetQua(TRANG_THAI_THANH_CONG, maThu, thanhToanLuc, ghiNhanLuc, quaHan, lyDoDongPhien, giaoDichViId);
         }
     }
 

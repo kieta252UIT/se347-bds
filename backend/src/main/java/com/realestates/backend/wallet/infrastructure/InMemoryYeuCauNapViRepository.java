@@ -1,7 +1,5 @@
 package com.realestates.backend.wallet.infrastructure;
 
-import static com.realestates.backend.wallet.domain.payment.DoiChieuKhoanThuNapVi.TRANG_THAI_DA_HUY;
-
 import com.realestates.backend.wallet.domain.YeuCauNapVi;
 import com.realestates.backend.wallet.domain.YeuCauNapViRepository;
 import java.time.Instant;
@@ -24,9 +22,9 @@ public class InMemoryYeuCauNapViRepository implements YeuCauNapViRepository {
     private final List<SuKienThanhToan> suKien = new ArrayList<>();
 
     @Override
-    public synchronized Optional<YeuCauNapVi> findByTaiKhoanIdAndMaYDinh(UUID taiKhoanId, String maYDinh) {
+    public synchronized Optional<YeuCauNapVi> findByViIdAndMaYDinh(UUID viId, String maYDinh) {
         return yeuCauTheoId.values().stream()
-                .filter(y -> y.taiKhoanId().equals(taiKhoanId) && y.maYDinh().equals(maYDinh))
+                .filter(y -> y.viId().equals(viId) && y.maYDinh().equals(maYDinh))
                 .findFirst();
     }
 
@@ -42,7 +40,12 @@ public class InMemoryYeuCauNapViRepository implements YeuCauNapViRepository {
 
     @Override
     public synchronized Optional<YeuCauNapVi> findByMaYeuCauNapForUpdate(String maYeuCauNap) {
-        return yeuCauTheoId.values().stream().filter(y -> y.maYeuCauNap().equals(maYeuCauNap)).findFirst();
+        return findByMaYeuCauNap(maYeuCauNap);
+    }
+
+    @Override
+    public synchronized Optional<UUID> findTaiKhoanIdByMaYeuCauNap(String maYeuCauNap) {
+        return findByMaYeuCauNap(maYeuCauNap).map(YeuCauNapVi::taiKhoanId);
     }
 
     @Override
@@ -59,8 +62,8 @@ public class InMemoryYeuCauNapViRepository implements YeuCauNapViRepository {
     @Override
     public synchronized void them(YeuCauNapVi yeuCau) {
         if (yeuCauTheoId.containsKey(yeuCau.id())
-                || findByTaiKhoanIdAndMaYDinh(yeuCau.taiKhoanId(), yeuCau.maYDinh()).isPresent()
-                || findByMaYeuCauNapForUpdate(yeuCau.maYeuCauNap()).isPresent()) {
+                || findByViIdAndMaYDinh(yeuCau.viId(), yeuCau.maYDinh()).isPresent()
+                || findByMaYeuCauNap(yeuCau.maYeuCauNap()).isPresent()) {
             throw new DuplicateKeyException("Yêu cầu nạp đã tồn tại.");
         }
         yeuCauTheoId.put(yeuCau.id(), yeuCau);
@@ -77,18 +80,20 @@ public class InMemoryYeuCauNapViRepository implements YeuCauNapViRepository {
     }
 
     @Override
-    public synchronized int dongHetHan(Instant moc, int limit) {
-        List<YeuCauNapVi> hetHan = yeuCauTheoId.values().stream()
+    public synchronized List<YeuCauNapVi> findDangChoDaHetHan(Instant moc, int limit) {
+        return yeuCauTheoId.values().stream()
                 .filter(y -> y.dangCho() && !y.hanThanhToan().isAfter(moc))
-                .sorted(Comparator.comparing(YeuCauNapVi::hanThanhToan))
+                .sorted(Comparator.comparing(YeuCauNapVi::hanThanhToan).thenComparing(y -> y.id().toString()))
                 .limit(limit)
                 .toList();
-        hetHan.forEach(y -> capNhat(y.voiKetQua(YeuCauNapVi.KetQua.trangThai(TRANG_THAI_DA_HUY, "het_han"))));
-        return hetHan.size();
     }
 
     @Override
     public synchronized <T> T thucThiTrongKhoa(Supplier<T> action) {
         return action.get();
+    }
+
+    private Optional<YeuCauNapVi> findByMaYeuCauNap(String maYeuCauNap) {
+        return yeuCauTheoId.values().stream().filter(y -> y.maYeuCauNap().equals(maYeuCauNap)).findFirst();
     }
 }

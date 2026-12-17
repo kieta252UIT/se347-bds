@@ -28,7 +28,9 @@ import com.realestates.backend.wallet.domain.payment.DoiChieuKhoanThuNapVi.HanhD
 import com.realestates.backend.wallet.domain.payment.DoiChieuKhoanThuNapVi.KetQuaDoiChieuKhoanThu;
 import com.realestates.backend.wallet.domain.payment.DoiChieuKhoanThuNapVi.ThongTinYeuCauNapCanDoiChieu;
 import com.realestates.backend.wallet.domain.payment.LyDoTuChoiXacMinhCallback;
+import com.realestates.backend.wallet.domain.payment.NguonXacNhanThanhToan;
 import com.realestates.backend.wallet.domain.payment.QuyTacChuKyCallbackHmacSha256;
+import com.realestates.backend.wallet.domain.payment.TrangThaiKetQuaCong;
 import com.realestates.backend.wallet.dto.KetQuaWebhookThanhToanResponse;
 import com.realestates.backend.wallet.dto.TaoYeuCauNapViRequest;
 import com.realestates.backend.wallet.dto.TrangYeuCauNapViResponse;
@@ -45,8 +47,11 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import javax.sql.DataSource;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -57,6 +62,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class NapViApplicationService {
+    private static final Logger LOG = LoggerFactory.getLogger(NapViApplicationService.class);
     private static final Duration HAN_THANH_TOAN = Duration.ofMinutes(5);
     private static final Duration HAN_GIU_CHO_TAO_PHIEN = Duration.ofMinutes(1);
     private static final Set<String> TRANG_THAI = Set.of(
@@ -132,7 +138,8 @@ public class NapViApplicationService {
     private DatYeuCau datYeuCau(
             UUID taiKhoanId, String key, String bam, long soTien, String urlQuayLai, ThongTinNhaCungCapCong cong
     ) {
-        var cu = yeuCau.findByTaiKhoanIdAndMaYDinh(taiKhoanId, key);
+        UUID viId = vi.createIfAbsent(taiKhoanId).id();
+        var cu = yeuCau.findByViIdAndMaYDinh(viId, key);
         if (cu.isPresent()) {
             YeuCauNapVi y = cu.get();
             if (!y.duLieuBam().equals(bam)) {
@@ -142,7 +149,6 @@ public class NapViApplicationService {
             return new DatYeuCau(y, false);
         }
 
-        UUID viId = vi.createIfAbsent(taiKhoanId).id();
         UUID id = UUID.randomUUID();
         Instant now = bayGio();
         String nhan = cong.laMoPhong() ? cong.nhanMoPhong() : cong.tenHienThi();
@@ -162,7 +168,6 @@ public class NapViApplicationService {
             }
             Instant now = bayGio();
             if (!y.hanThanhToan().isAfter(now)) {
-                yeuCau.capNhat(y.voiKetQua(YeuCauNapVi.KetQua.trangThai(TRANG_THAI_DA_HUY, "het_han")));
                 return null;
             }
             if (!maNhaCungCap.equals(y.phien().maNhaCungCap())) {
@@ -263,7 +268,41 @@ public class NapViApplicationService {
 
     @Scheduled(fixedDelayString = "${app.wallet.deposit-expiry-interval-ms:5000}")
     public void dongYeuCauHetHan() {
-        yeuCau.dongHetHan(bayGio(), 100);
+        for (YeuCauNapVi quaHan : yeuCau.findDangChoDaHetHan(bayGio(), 100)) {
+            try {
+                var bangChung = goiCong(() -> {
+                    if (!quaHan.phien().maNhaCungCap().equals(cong.thongTinNhaCungCap().maNhaCungCap())) {
+                        throw CongThanhToanKhongKhaDungException.tamGianDoan("Cổng của yêu cầu nạp chưa sẵn sàng.");
+                    }
+                    return cong.traCuuBangChungThuTien(quaHan.maYeuCauNap(), null);
+                });
+                Instant tiepNhanLuc = bayGio();
+                trongGiaoDichTaiKhoan(quaHan.taiKhoanId(), () -> {
+                    yeuCau.findByIdForUpdate(quaHan.id())
+                            .filter(y -> y.dangCho() && !y.hanThanhToan().isAfter(bayGio()))
+                            .ifPresent(y -> xuLyYeuCauHetHan(y, bangChung.orElse(null), tiepNhanLuc));
+                    return null;
+                });
+            } catch (CongThanhToanKhongKhaDungException | NapViException | DataAccessException ex) {
+                LOG.warn("Chưa xử lý được yêu cầu nạp hết hạn {}", quaHan.maYeuCauNap(), ex);
+            }
+        }
+    }
+
+    private void xuLyYeuCauHetHan(YeuCauNapVi y, BangChungThuTienCong bangChung, Instant tiepNhanLuc) {
+        if (bangChung != null) {
+            if (bangChung.trangThaiTaiCong() == TrangThaiKetQuaCong.THANH_CONG) {
+                xuLyKhoanThu(y, bangChung, NguonXacNhanThanhToan.TRA_CUU_TRUC_TIEP_CONG, null, tiepNhanLuc);
+                return;
+            }
+            kiemTraPhienCong(y, bangChung);
+            if (!y.maYeuCauNap().equals(bangChung.maYeuCauNap().trim())) {
+                throw loiWebhook(LyDoTuChoiXacMinhCallback.SAI_MA_YEU_CAU_NAP);
+            }
+        }
+        String lyDo = bangChung == null ? null : bangChung.maLoiCong();
+        yeuCau.capNhat(y.voiKetQua(YeuCauNapVi.KetQua.trangThai(
+                TRANG_THAI_DA_HUY, lyDo == null || lyDo.isBlank() ? "het_han" : lyDo)));
     }
 
     public KetQuaWebhookThanhToanResponse nhanWebhook(
@@ -285,60 +324,67 @@ public class NapViApplicationService {
             throw NapViException.chuKyKhongHopLe();
         }
 
+        String maYeuCau = bangChung.maYeuCauNap().trim();
+        UUID taiKhoanId = yeuCau.findTaiKhoanIdByMaYeuCauNap(maYeuCau)
+                .orElseThrow(NapViApplicationService::maYeuCauKhongHopLe);
         try {
-            return trongGiaoDich(() -> {
-                YeuCauNapVi y = yeuCau.findByMaYeuCauNapForUpdate(bangChung.maYeuCauNap().trim())
-                        .orElseThrow(() -> NapViException.duLieuKhongHopLe("Mã yêu cầu nạp không hợp lệ."));
-                return quyen.giuKhoaTaiKhoanTrongGiaoDich(y.taiKhoanId(), () -> xuLyWebhook(y, xacMinh, eventId, tiepNhanLuc));
+            return trongGiaoDichTaiKhoan(taiKhoanId, () -> {
+                YeuCauNapVi y = yeuCau.findByMaYeuCauNapForUpdate(maYeuCau)
+                        .filter(nap -> nap.taiKhoanId().equals(taiKhoanId))
+                        .orElseThrow(NapViApplicationService::maYeuCauKhongHopLe);
+                return xuLyKhoanThu(y, bangChung, xacMinh.nguonXacNhan(), eventId, tiepNhanLuc);
             });
         } catch (DuplicateKeyException ex) {
             throw NapViException.xungDotMaThuTien();
         }
     }
 
-    private KetQuaWebhookThanhToanResponse xuLyWebhook(
-            YeuCauNapVi y, KetQuaXacMinhCallback xacMinh, String eventId, Instant tiepNhanLuc
+    private KetQuaWebhookThanhToanResponse xuLyKhoanThu(
+            YeuCauNapVi y, BangChungThuTienCong b, NguonXacNhanThanhToan nguon, String eventId, Instant tiepNhanLuc
     ) {
-        BangChungThuTienCong b = xacMinh.bangChung();
+        kiemTraPhienCong(y, b);
+        KetQuaDoiChieuKhoanThu doiChieu = DoiChieuKhoanThuNapVi.doiChieu(new ThongTinYeuCauNapCanDoiChieu(
+                y.maYeuCauNap(), BigDecimal.valueOf(y.soTienVnd()), y.hanThanhToan(),
+                y.ketQua().trangThai(), y.ketQua().maThuTienCong()), b.toBangChungDoiChieu(nguon));
+        if (doiChieu.biTuChoi()) {
+            throw loiWebhook(doiChieu.lyDoTuChoi());
+        }
+        HanhDongXuLyKhoanThu hanhDong = doiChieu.hanhDong();
+        YeuCauNapVi daXuLy = switch (hanhDong) {
+            case CONG_VI_MOT_LAN -> vi.thucThiTrongKhoaTaiKhoan(y.taiKhoanId(), () -> congVi(y, b));
+            case CAP_NHAT_THAT_BAI_HOAC_HUY -> dongTheoCong(y, b);
+            default -> y;
+        };
+        yeuCau.ghiSuKien(new YeuCauNapViRepository.SuKienThanhToan(y.id(), b.maNhaCungCap(),
+                eventId, b.maThuTienCong(), b.trangThaiTaiCong().getMa(), hanhDong.name(), tiepNhanLuc));
+        return new KetQuaWebhookThanhToanResponse(true, hanhDong.name(), y.maYeuCauNap(),
+                daXuLy.ketQua().maThuTienCong(), daXuLy.ketQua().trangThai(),
+                hanhDong == HanhDongXuLyKhoanThu.DA_GHI_NHAN_BO_QUA_LAP, daXuLy.ketQua().thanhToanQuaHan());
+    }
+
+    private static void kiemTraPhienCong(YeuCauNapVi y, BangChungThuTienCong b) {
         if (!y.phien().maNhaCungCap().equals(b.maNhaCungCap()) || y.phien().laMoPhong() != b.laMoPhong()
                 || y.phien().maPhienCong() != null && !Objects.equals(y.phien().maPhienCong(), b.maPhienCong())) {
             throw NapViException.duLieuKhongHopLe("Phiên cổng không khớp với yêu cầu nạp.");
         }
-        taiKhoan.findByIdForUpdate(y.taiKhoanId()).orElseThrow(NapViException::khongTimThay);
-        return vi.thucThiTrongKhoaTaiKhoan(y.taiKhoanId(), () -> {
-            ViDienTu viDaKhoa = vi.findByIdForUpdate(y.viId()).filter(v -> v.taiKhoanId().equals(y.taiKhoanId()))
-                    .orElseThrow(NapViException::khongTimThay);
-            KetQuaDoiChieuKhoanThu doiChieu = DoiChieuKhoanThuNapVi.doiChieu(new ThongTinYeuCauNapCanDoiChieu(
-                    y.maYeuCauNap(), BigDecimal.valueOf(y.soTienVnd()), y.hanThanhToan(),
-                    y.ketQua().trangThai(), y.ketQua().maThuTienCong()), xacMinh.toBangChungDoiChieu());
-            if (doiChieu.biTuChoi()) {
-                throw loiWebhook(doiChieu.lyDoTuChoi());
-            }
-            HanhDongXuLyKhoanThu hanhDong = doiChieu.hanhDong();
-            YeuCauNapVi daXuLy = switch (hanhDong) {
-                case CONG_VI_MOT_LAN -> congVi(y, viDaKhoa, b, doiChieu.thanhToanQuaHan());
-                case CAP_NHAT_THAT_BAI_HOAC_HUY -> dongTheoCong(y, b);
-                default -> y;
-            };
-            yeuCau.ghiSuKien(new YeuCauNapViRepository.SuKienThanhToan(y.id(), b.maNhaCungCap(),
-                    eventId, b.maThuTienCong(), b.trangThaiTaiCong().getMa(), hanhDong.name(), tiepNhanLuc));
-            return new KetQuaWebhookThanhToanResponse(true, hanhDong.name(), y.maYeuCauNap(),
-                    daXuLy.ketQua().maThuTienCong(), daXuLy.ketQua().trangThai(),
-                    hanhDong == HanhDongXuLyKhoanThu.DA_GHI_NHAN_BO_QUA_LAP, daXuLy.ketQua().thanhToanQuaHan());
-        });
     }
 
-    private YeuCauNapVi congVi(YeuCauNapVi y, ViDienTu truoc, BangChungThuTienCong b, boolean quaHan) {
+    private YeuCauNapVi congVi(YeuCauNapVi y, BangChungThuTienCong b) {
+        ViDienTu truoc = vi.findByIdForUpdate(y.viId()).filter(v -> v.taiKhoanId().equals(y.taiKhoanId()))
+                .orElseThrow(NapViException::khongTimThay);
         Instant ghiNhanLuc = bayGio();
+        Instant thuTienLuc = b.thoiDiemThanhToanTaiCong().truncatedTo(ChronoUnit.MICROS);
         String maThu = b.maThuTienCong().trim();
         BigDecimal soTien = BigDecimal.valueOf(y.soTienVnd());
         ViDienTu sau = truoc.congTien(soTien, ghiNhanLuc);
-        soGiaoDich.save(new GiaoDichVi(UUID.randomUUID(), truoc.id(), "nap_tien", TRANG_THAI_THANH_CONG, "cong",
+        GiaoDichVi butToan = soGiaoDich.save(new GiaoDichVi(UUID.randomUUID(), truoc.id(),
+                "nap_tien", TRANG_THAI_THANH_CONG, "cong",
                 soTien, truoc.soDuVnd(), sau.soDuVnd(), y.maYDinh(), y.duLieuBam(), null, null, maThu, ghiNhanLuc,
                 b.laMoPhong() ? "[MÔ PHỎNG] Nạp tiền vào ví" : "Nạp tiền vào ví"));
         vi.save(sau);
         YeuCauNapVi thanhCong = y.voiKetQua(YeuCauNapVi.KetQua.thanhCong(
-                maThu, b.thoiDiemThanhToanTaiCong(), ghiNhanLuc, quaHan));
+                maThu, thuTienLuc, ghiNhanLuc, !thuTienLuc.isBefore(y.hanThanhToan()),
+                y.ketQua().lyDoDongPhien(), butToan.id()));
         yeuCau.capNhat(thanhCong);
         return thanhCong;
     }
@@ -361,6 +407,17 @@ public class NapViApplicationService {
             case XUNG_DOT_MA_THU_TIEN -> NapViException.xungDotMaThuTien();
             default -> NapViException.duLieuKhongHopLe("Dữ liệu khoản thu không khớp với yêu cầu nạp.");
         };
+    }
+
+    private static NapViException maYeuCauKhongHopLe() {
+        return NapViException.duLieuKhongHopLe("Mã yêu cầu nạp không hợp lệ.");
+    }
+
+    private <T> T trongGiaoDichTaiKhoan(UUID taiKhoanId, Supplier<T> action) {
+        return trongGiaoDich(() -> quyen.giuKhoaTaiKhoanTrongGiaoDich(taiKhoanId, () -> {
+            taiKhoan.findByIdForUpdate(taiKhoanId).orElseThrow(NapViException::khongTimThay);
+            return action.get();
+        }));
     }
 
     private <T> T trongGiaoDich(Supplier<T> action) {
