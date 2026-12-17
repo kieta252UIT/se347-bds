@@ -5,11 +5,22 @@ ALTER TABLE se214.yeu_cau_nap_vi
     ADD COLUMN nhan_hien_thi text,
     ADD COLUMN lease_id uuid,
     ADD COLUMN lease_den_luc timestamptz,
+    ADD COLUMN thu_lai_sau timestamptz,
     ADD CONSTRAINT ck_yeu_cau_nap_lease CHECK ((lease_id IS NULL) = (lease_den_luc IS NULL)),
     ADD CONSTRAINT ck_yeu_cau_nap_nhan CHECK (
         nhan_hien_thi IS NULL OR (btrim(nhan_hien_thi) <> ''
             AND (NOT la_mo_phong OR position('[MÔ PHỎNG]' IN nhan_hien_thi) > 0))
     );
+
+DROP INDEX se214.ix_yeu_cau_nap_cho_han;
+
+CREATE INDEX ix_yeu_cau_nap_cho_han
+    ON se214.yeu_cau_nap_vi (han_thanh_toan, id)
+    WHERE trang_thai = 'cho_thanh_toan' AND thu_lai_sau IS NULL;
+
+CREATE INDEX ix_yeu_cau_nap_cho_thu_lai
+    ON se214.yeu_cau_nap_vi (thu_lai_sau, han_thanh_toan, id)
+    WHERE trang_thai = 'cho_thanh_toan' AND thu_lai_sau IS NOT NULL;
 
 UPDATE se214.yeu_cau_nap_vi y
 SET thoi_diem_ghi_nhan = gd.thoi_diem_ghi_nhan

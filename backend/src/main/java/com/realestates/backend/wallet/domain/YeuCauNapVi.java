@@ -20,7 +20,8 @@ public record YeuCauNapVi(
         Instant hanThanhToan,
         Phien phien,
         KetQua ketQua,
-        GiuChoTaoPhien giuCho
+        GiuChoTaoPhien giuCho,
+        Instant thuLaiSau
 ) {
     public record Phien(
             String maNhaCungCap, String maPhienCong, String urlThanhToan, boolean laMoPhong, String nhanHienThi
@@ -55,12 +56,18 @@ public record YeuCauNapVi(
     }
 
     public YeuCauNapVi voiKetQua(KetQua moi) {
+        Instant lichThuLai = TRANG_THAI_CHO_THANH_TOAN.equals(moi.trangThai()) ? thuLaiSau : null;
         return new YeuCauNapVi(id, viId, taiKhoanId, maYeuCauNap, maYDinh, duLieuBam, urlQuayLaiHienThi,
-                soTienVnd, donViTienTe, taoLuc, hanThanhToan, phien, moi, null);
+                soTienVnd, donViTienTe, taoLuc, hanThanhToan, phien, moi, null, lichThuLai);
     }
 
     public YeuCauNapVi voiPhien(Phien moi, GiuChoTaoPhien giuChoMoi) {
         return new YeuCauNapVi(id, viId, taiKhoanId, maYeuCauNap, maYDinh, duLieuBam, urlQuayLaiHienThi,
-                soTienVnd, donViTienTe, taoLuc, hanThanhToan, moi, ketQua, giuChoMoi);
+                soTienVnd, donViTienTe, taoLuc, hanThanhToan, moi, ketQua, giuChoMoi, thuLaiSau);
+    }
+
+    public YeuCauNapVi voiThuLaiSau(Instant moc) {
+        return new YeuCauNapVi(id, viId, taiKhoanId, maYeuCauNap, maYDinh, duLieuBam, urlQuayLaiHienThi,
+                soTienVnd, donViTienTe, taoLuc, hanThanhToan, phien, ketQua, giuCho, moc);
     }
 }

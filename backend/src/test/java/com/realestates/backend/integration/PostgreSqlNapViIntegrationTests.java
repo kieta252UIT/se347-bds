@@ -29,7 +29,9 @@ import com.realestates.backend.wallet.infrastructure.PostgreSqlYeuCauNapViReposi
 import com.realestates.backend.wallet.infrastructure.payment.CongThanhToanMoPhongAdapter;
 import com.realestates.backend.wallet.infrastructure.payment.CongThanhToanProperties;
 import com.realestates.backend.wallet.infrastructure.payment.KichBanGiaLapCallback;
+import com.realestates.backend.wallet.infrastructure.payment.TuyChonGiaLapCallback;
 import java.nio.file.Path;
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -222,8 +224,64 @@ class PostgreSqlNapViIntegrationTests {
 
         worker.dongYeuCauHetHan();
         assertThat(worker.chiTiet(cookie, tao.id()).trangThai()).isEqualTo("cho_thanh_toan");
+        Instant thuLaiSau = tao.hanThanhToan().plusSeconds(60);
+        assertThat(deposits.findByIdAndTaiKhoanId(tao.id(), owner).orElseThrow().thuLaiSau()).isEqualTo(thuLaiSau);
         worker.dongYeuCauHetHan();
+        assertThat(worker.chiTiet(cookie, tao.id()).trangThai()).isEqualTo("cho_thanh_toan");
+        service(deposits, thuLaiSau).dongYeuCauHetHan();
         assertThat(worker.chiTiet(cookie, tao.id()).trangThai()).isEqualTo("da_huy");
+        assertThat(deposits.findByIdAndTaiKhoanId(tao.id(), owner).orElseThrow().thuLaiSau()).isNull();
+    }
+
+    @Test
+    void workerBoQuaMotBatchDangChoThuLaiVaCongViChoYeuCauTiepTheo() {
+        var api = service(deposits, now);
+        var tao = api.taoYeuCau(cookie, KEY, new TaoYeuCauNapViRequest(10000L, null)).yeuCau();
+        UUID viId = wallets.findByTaiKhoanId(owner).orElseThrow().id();
+        jdbc.update("""
+                INSERT INTO se214.yeu_cau_nap_vi
+                    (id, vi_id, ma_yeu_cau_nap, ma_y_dinh, du_lieu_bam, ma_nha_cung_cap,
+                     la_mo_phong, so_tien_vnd, tao_luc, han_thanh_toan)
+                SELECT gen_random_uuid(), ?, ? || n, 'y-dinh-cu-' || n, 'bam', 'cong_cu', false, 10000, ?, ?
+                FROM generate_series(1, 100) AS n
+                """, viId, tao.maYeuCauNap() + "-cu-", Timestamp.from(tao.taoLuc().minusSeconds(1)),
+                Timestamp.from(tao.hanThanhToan().minusSeconds(1)));
+        try {
+            gateway.ghiNhanThuTienDocLapKhongGuiCallback(tao.maYeuCauNap(), tao.hanThanhToan().minusSeconds(30), null);
+            var worker = service(deposits, tao.hanThanhToan());
+            worker.dongYeuCauHetHan();
+            assertThat(worker.chiTiet(cookie, tao.id()).trangThai()).isEqualTo("cho_thanh_toan");
+
+            worker.dongYeuCauHetHan();
+            var ghiNhan = worker.chiTiet(cookie, tao.id());
+            assertThat(ghiNhan.trangThai()).isEqualTo("thanh_cong");
+            assertThat(ghiNhan.soDuViHienTaiVnd()).isEqualTo(10000L);
+        } finally {
+            jdbc.update("DELETE FROM se214.yeu_cau_nap_vi WHERE vi_id = ? AND ma_nha_cung_cap = 'cong_cu'", viId);
+        }
+    }
+
+    @Test
+    void webhookThanhToanDungMocHetHanVanTrongHan() {
+        var api = service(deposits, now);
+        var tao = api.taoYeuCau(cookie, KEY, new TaoYeuCauNapViRequest(10000L, null)).yeuCau();
+        var callback = gateway.taoCallbackGiaLap(tao.maYeuCauNap(), KichBanGiaLapCallback.DUNG_HAN,
+                new TuyChonGiaLapCallback(tao.hanThanhToan(), null, null, null, null, null, null, null));
+        var sauHan = service(deposits, callback.thoiDiemTiepNhan());
+        Instant thuLaiSau = tao.hanThanhToan().plusSeconds(60);
+        deposits.capNhatThuLaiSau(tao.id(), thuLaiSau);
+
+        var ketQua = gui(sauHan, callback);
+        assertThat(ketQua.trangThaiGiaoDich()).isEqualTo("thanh_cong");
+        assertThat(ketQua.thanhToanQuaHan()).isFalse();
+        var chiTiet = sauHan.chiTiet(cookie, tao.id());
+        assertThat(chiTiet.thoiDiemThanhToanTaiCong()).isEqualTo(tao.hanThanhToan());
+        assertThat(chiTiet.thanhToanQuaHan()).isFalse();
+        assertThat(jdbc.queryForObject("SELECT thanh_toan_qua_han FROM se214.yeu_cau_nap_vi WHERE id = ?",
+                Boolean.class, tao.id())).isFalse();
+        assertThat(deposits.findByIdAndTaiKhoanId(tao.id(), owner).orElseThrow().thuLaiSau()).isNull();
+        deposits.capNhatThuLaiSau(tao.id(), thuLaiSau);
+        assertThat(deposits.findByIdAndTaiKhoanId(tao.id(), owner).orElseThrow().thuLaiSau()).isNull();
     }
 
     @Test

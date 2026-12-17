@@ -65,6 +65,7 @@ public class NapViApplicationService {
     private static final Logger LOG = LoggerFactory.getLogger(NapViApplicationService.class);
     private static final Duration HAN_THANH_TOAN = Duration.ofMinutes(5);
     private static final Duration HAN_GIU_CHO_TAO_PHIEN = Duration.ofMinutes(1);
+    private static final Duration CHO_THU_LAI_HET_HAN = Duration.ofMinutes(1);
     private static final Set<String> TRANG_THAI = Set.of(
             TRANG_THAI_CHO_THANH_TOAN, TRANG_THAI_THANH_CONG, TRANG_THAI_THAT_BAI, TRANG_THAI_DA_HUY);
 
@@ -155,7 +156,7 @@ public class NapViApplicationService {
         YeuCauNapVi moi = new YeuCauNapVi(id, viId, taiKhoanId, "NAP_" + id, key, bam, urlQuayLai,
                 soTien, DON_VI_TIEN_TE_CHUAN, now, now.plus(HAN_THANH_TOAN),
                 new YeuCauNapVi.Phien(cong.maNhaCungCap(), null, null, cong.laMoPhong(), nhan),
-                YeuCauNapVi.KetQua.trangThai(TRANG_THAI_CHO_THANH_TOAN, null), null);
+                YeuCauNapVi.KetQua.trangThai(TRANG_THAI_CHO_THANH_TOAN, null), null, null);
         yeuCau.them(moi);
         return new DatYeuCau(moi, true);
     }
@@ -285,6 +286,11 @@ public class NapViApplicationService {
                 });
             } catch (CongThanhToanKhongKhaDungException | NapViException | DataAccessException ex) {
                 LOG.warn("Chưa xử lý được yêu cầu nạp hết hạn {}", quaHan.maYeuCauNap(), ex);
+                try {
+                    yeuCau.capNhatThuLaiSau(quaHan.id(), bayGio().plus(CHO_THU_LAI_HET_HAN));
+                } catch (DataAccessException loiThuLai) {
+                    LOG.warn("Chưa cập nhật được thời điểm thử lại cho yêu cầu nạp {}", quaHan.maYeuCauNap(), loiThuLai);
+                }
             }
         }
     }
@@ -374,6 +380,7 @@ public class NapViApplicationService {
                 .orElseThrow(NapViException::khongTimThay);
         Instant ghiNhanLuc = bayGio();
         Instant thuTienLuc = b.thoiDiemThanhToanTaiCong().truncatedTo(ChronoUnit.MICROS);
+        boolean quaHan = DoiChieuKhoanThuNapVi.xetQuaHanTheoThoiDiemCong(thuTienLuc, y.hanThanhToan());
         String maThu = b.maThuTienCong().trim();
         BigDecimal soTien = BigDecimal.valueOf(y.soTienVnd());
         ViDienTu sau = truoc.congTien(soTien, ghiNhanLuc);
@@ -383,8 +390,7 @@ public class NapViApplicationService {
                 b.laMoPhong() ? "[MÔ PHỎNG] Nạp tiền vào ví" : "Nạp tiền vào ví"));
         vi.save(sau);
         YeuCauNapVi thanhCong = y.voiKetQua(YeuCauNapVi.KetQua.thanhCong(
-                maThu, thuTienLuc, ghiNhanLuc, !thuTienLuc.isBefore(y.hanThanhToan()),
-                y.ketQua().lyDoDongPhien(), butToan.id()));
+                maThu, thuTienLuc, ghiNhanLuc, quaHan, y.ketQua().lyDoDongPhien(), butToan.id()));
         yeuCau.capNhat(thanhCong);
         return thanhCong;
     }

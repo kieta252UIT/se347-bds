@@ -41,7 +41,8 @@ public class PostgreSqlYeuCauNapViRepository implements YeuCauNapViRepository {
                         docMoc(rs, "thoi_diem_thanh_toan_tai_cong"), docMoc(rs, "thoi_diem_ghi_nhan"),
                         rs.getBoolean("thanh_toan_qua_han"), rs.getString("ly_do_dong_phien"),
                         rs.getObject("giao_dich_vi_id", UUID.class)),
-                leaseId == null ? null : new YeuCauNapVi.GiuChoTaoPhien(leaseId, docMoc(rs, "lease_den_luc"))
+                leaseId == null ? null : new YeuCauNapVi.GiuChoTaoPhien(leaseId, docMoc(rs, "lease_den_luc")),
+                docMoc(rs, "thu_lai_sau")
         );
     };
 
@@ -96,11 +97,12 @@ public class PostgreSqlYeuCauNapViRepository implements YeuCauNapViRepository {
                 INSERT INTO se214.yeu_cau_nap_vi
                     (id, vi_id, ma_yeu_cau_nap, ma_y_dinh, du_lieu_bam, url_quay_lai_hien_thi,
                      ma_nha_cung_cap, so_tien_vnd, don_vi_tien_te, trang_thai, tao_luc, han_thanh_toan,
-                     la_mo_phong, nhan_hien_thi)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     la_mo_phong, nhan_hien_thi, thu_lai_sau)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, y.id(), y.viId(), y.maYeuCauNap(), y.maYDinh(), y.duLieuBam(), y.urlQuayLaiHienThi(),
                 y.phien().maNhaCungCap(), y.soTienVnd(), y.donViTienTe(), y.ketQua().trangThai(),
-                timestamp(y.taoLuc()), timestamp(y.hanThanhToan()), y.phien().laMoPhong(), y.phien().nhanHienThi());
+                timestamp(y.taoLuc()), timestamp(y.hanThanhToan()), y.phien().laMoPhong(), y.phien().nhanHienThi(),
+                timestamp(y.thuLaiSau()));
     }
 
     @Override
@@ -111,13 +113,22 @@ public class PostgreSqlYeuCauNapViRepository implements YeuCauNapViRepository {
                 UPDATE se214.yeu_cau_nap_vi
                 SET ma_phien_cong = ?, url_thanh_toan = ?, la_mo_phong = ?, nhan_hien_thi = ?,
                     trang_thai = ?, ma_thu_tien_cong = ?, thoi_diem_thanh_toan_tai_cong = ?, thoi_diem_ghi_nhan = ?,
-                    giao_dich_vi_id = ?, ly_do_dong_phien = ?, lease_id = ?, lease_den_luc = ?
+                    giao_dich_vi_id = ?, ly_do_dong_phien = ?, lease_id = ?, lease_den_luc = ?, thu_lai_sau = ?
                 WHERE id = ?
                 """, phien.maPhienCong(), phien.urlThanhToan(), phien.laMoPhong(), phien.nhanHienThi(),
                 kq.trangThai(), kq.maThuTienCong(), timestamp(kq.thoiDiemThanhToanTaiCong()),
                 timestamp(kq.thoiDiemGhiNhan()), kq.giaoDichViId(), kq.lyDoDongPhien(),
                 y.giuCho() == null ? null : y.giuCho().id(),
-                y.giuCho() == null ? null : timestamp(y.giuCho().denLuc()), y.id());
+                y.giuCho() == null ? null : timestamp(y.giuCho().denLuc()), timestamp(y.thuLaiSau()), y.id());
+    }
+
+    @Override
+    public void capNhatThuLaiSau(UUID id, Instant moc) {
+        jdbc.update("""
+                UPDATE se214.yeu_cau_nap_vi
+                SET thu_lai_sau = ?
+                WHERE id = ? AND trang_thai = 'cho_thanh_toan'
+                """, timestamp(moc), id);
     }
 
     @Override
@@ -135,8 +146,9 @@ public class PostgreSqlYeuCauNapViRepository implements YeuCauNapViRepository {
     public List<YeuCauNapVi> findDangChoDaHetHan(Instant moc, int limit) {
         return jdbc.query(SELECT + """
                  WHERE y.trang_thai = 'cho_thanh_toan' AND y.han_thanh_toan <= ?
+                   AND (y.thu_lai_sau IS NULL OR y.thu_lai_sau <= ?)
                  ORDER BY y.han_thanh_toan, y.id LIMIT ?
-                """, MAPPER, timestamp(moc), limit);
+                """, MAPPER, timestamp(moc), timestamp(moc), limit);
     }
 
     private static Instant docMoc(ResultSet rs, String cot) throws SQLException {

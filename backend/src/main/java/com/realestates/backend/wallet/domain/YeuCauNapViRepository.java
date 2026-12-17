@@ -29,6 +29,7 @@ public interface YeuCauNapViRepository {
     Trang danhSach(UUID taiKhoanId, String trangThai, long offset, int limit);
     void them(YeuCauNapVi yeuCau);
     void capNhat(YeuCauNapVi yeuCau);
+    void capNhatThuLaiSau(UUID id, Instant moc);
     void ghiSuKien(SuKienThanhToan suKien);
     List<YeuCauNapVi> findDangChoDaHetHan(Instant moc, int limit);
 

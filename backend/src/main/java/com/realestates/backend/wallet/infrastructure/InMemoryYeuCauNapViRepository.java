@@ -75,6 +75,14 @@ public class InMemoryYeuCauNapViRepository implements YeuCauNapViRepository {
     }
 
     @Override
+    public synchronized void capNhatThuLaiSau(UUID id, Instant moc) {
+        YeuCauNapVi yeuCau = yeuCauTheoId.get(id);
+        if (yeuCau != null && yeuCau.dangCho()) {
+            yeuCauTheoId.put(id, yeuCau.voiThuLaiSau(moc));
+        }
+    }
+
+    @Override
     public synchronized void ghiSuKien(SuKienThanhToan event) {
         suKien.add(event);
     }
@@ -83,6 +91,7 @@ public class InMemoryYeuCauNapViRepository implements YeuCauNapViRepository {
     public synchronized List<YeuCauNapVi> findDangChoDaHetHan(Instant moc, int limit) {
         return yeuCauTheoId.values().stream()
                 .filter(y -> y.dangCho() && !y.hanThanhToan().isAfter(moc))
+                .filter(y -> y.thuLaiSau() == null || !y.thuLaiSau().isAfter(moc))
                 .sorted(Comparator.comparing(YeuCauNapVi::hanThanhToan).thenComparing(y -> y.id().toString()))
                 .limit(limit)
                 .toList();
