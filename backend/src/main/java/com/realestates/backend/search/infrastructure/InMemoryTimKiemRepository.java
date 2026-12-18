@@ -15,6 +15,7 @@ import com.realestates.backend.wallet.infrastructure.InMemoryGoiDayTinRepository
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -113,10 +114,8 @@ public class InMemoryTimKiemRepository implements TimKiemRepository {
                         .thenComparing(d -> d.dong().tinId());
         matched.sort(naturalOrder);
 
-        Comparator<DongTin> sponsoredOrder = Comparator
-                .comparing(DongTin::ngayDang, Comparator.reverseOrder())
-                .thenComparing(DongTin::tinId);
-        sponsored.sort(sponsoredOrder);
+        // BR-06: mọi tin đủ điều kiện có xác suất được chọn ngang nhau.
+        Collections.shuffle(sponsored);
 
         long tongSo = matched.size();
         int fromIndex = Math.min(boLoc.trang() * boLoc.kichThuoc(), matched.size());

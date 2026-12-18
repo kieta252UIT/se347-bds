@@ -17,6 +17,7 @@ import com.realestates.backend.listing.domain.NoiDungTinDauVao;
 import com.realestates.backend.listing.domain.TinDangRepository;
 import com.realestates.backend.listing.domain.TinDangRepository.DuLieuSuaTin;
 import com.realestates.backend.listing.domain.TinDangRepository.DuLieuTaoTin;
+import com.realestates.backend.listing.dto.TinGhiKetQua;
 import com.realestates.backend.listing.infrastructure.InMemoryAnhTinRepository;
 import com.realestates.backend.listing.infrastructure.InMemoryTinDangRepository;
 import com.realestates.backend.search.domain.BoLocTimKiem;
@@ -26,13 +27,19 @@ import com.realestates.backend.search.domain.TimKiemRepository;
 import com.realestates.backend.search.domain.TimKiemRepository.DongTin;
 import com.realestates.backend.wallet.application.QuanLyGoiDayTinApplicationService;
 import com.realestates.backend.wallet.application.ViDienTuApplicationService;
+import com.realestates.backend.wallet.domain.GoiDayTin;
 import com.realestates.backend.wallet.dto.YeuCauMuaGoiRequest;
 import com.realestates.backend.wallet.infrastructure.InMemoryGiaoDichViRepository;
+import com.realestates.backend.wallet.infrastructure.InMemoryGoiDayTinRepository;
 import com.realestates.backend.wallet.infrastructure.InMemoryViDienTuRepository;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -225,6 +232,100 @@ class DemoInMemoryTests {
                 .andExpect(jsonPath("$.tuNhien.noiDung[0].id").value(tinMoiKhopMoTa.toString()));
     }
 
+    @Test
+    @DirtiesContext
+    void goiDayTinTamDungKhiChoDuyetVaChayTiepKhiDuocDuyet(@Autowired InMemoryGoiDayTinRepository goiRepo) {
+        var chuId = taiKhoan.findByEmail("user@se347.local").orElseThrow().getId();
+        var kdvId = taiKhoan.findByEmail("kdv@se347.local").orElseThrow().getId();
+        var t0 = Instant.parse("2027-01-01T00:00:00Z");
+        var tinId = taoTinDaDuyet(chuId, "Căn hộ thử gói", "Mô tả", t0, "goi");
+        var conLai = Duration.ofSeconds(432_000);
+        var goi = goiRepo.save(GoiDayTin.taoMoiDangHoatDong(tinId, conLai, t0));
+
+        var lanMot = suaTin(tinId, chuId, t0, "sua-1");
+        assertThat(goiRepo.findById(goi.id()).orElseThrow())
+                .isEqualTo(new GoiDayTin(goi.id(), tinId, "tam_dung_cho_duyet", conLai, null));
+
+        tinDang.capNhatQuyetDinhKiemDuyet(tinId, lanMot.phienBanHienTaiId(), lanMot.phienBanCapNhat(),
+                kdvId, false, "Cần sửa địa chỉ", t0.plusSeconds(3600), "tu-choi", "hash-tu-choi");
+        assertThat(goiRepo.findById(goi.id()).orElseThrow().thoiLuongConLai()).isEqualTo(conLai);
+
+        var lanHai = suaTin(tinId, chuId, t0.plusSeconds(7200), "sua-2");
+        var t = t0.plusSeconds(10_000);
+        for (int i = 0; i < 2; i++) {
+            tinDang.capNhatQuyetDinhKiemDuyet(tinId, lanHai.phienBanHienTaiId(), lanHai.phienBanCapNhat(),
+                    kdvId, true, null, t.plusSeconds(i * 100), "duyet", "hash-duyet");
+        }
+        assertThat(goiRepo.findById(goi.id()).orElseThrow())
+                .isEqualTo(new GoiDayTin(goi.id(), tinId, "dang_hoat_dong", Duration.ZERO, t.plus(conLai)));
+        assertThat(goiRepo.laySuKienGoiTheoGoiId(goi.id()))
+                .extracting(InMemoryGoiDayTinRepository.SuKienGoiLuuTru::loai)
+                .containsExactly("tam_dung", "chay_tiep");
+    }
+
+    @Test
+    @DirtiesContext
+    void chuTinThayDungLyDoTheoTrangThai() {
+        var chuId = taiKhoan.findByEmail("user2@se347.local").orElseThrow().getId();
+        var kdvId = taiKhoan.findByEmail("kdv@se347.local").orElseThrow().getId();
+        var tinId = taoTinDaDuyet(chuId, "Căn hộ thử lý do", "Mô tả", Instant.now(), "lydo");
+        var sua = suaTin(tinId, chuId, Instant.now(), "sua-1");
+        tinDang.capNhatQuyetDinhKiemDuyet(tinId, sua.phienBanHienTaiId(), sua.phienBanCapNhat(),
+                kdvId, false, "Cần sửa địa chỉ", Instant.now(), "tu-choi", "hash-tu-choi");
+
+        assertThat(tinDang.docTinCuaChuTheoId(chuId, tinId).orElseThrow())
+                .satisfies(tin -> {
+                    assertThat(tin.lyDoTuChoi()).isEqualTo("Cần sửa địa chỉ");
+                    assertThat(tin.lyDoNgungHienThi()).isNull();
+                });
+        assertThat(tinDang.docDanhSachTinCuaChu(chuId))
+                .filteredOn(tin -> tin.tinId().equals(tinId))
+                .extracting(TinDangRepository.DuLieuTinCuaToi::lyDoTuChoi)
+                .containsExactly("Cần sửa địa chỉ");
+
+        suaTin(tinId, chuId, Instant.now(), "sua-2");
+        assertThat(tinDang.docTinCuaChuTheoId(chuId, tinId).orElseThrow())
+                .satisfies(tin -> {
+                    assertThat(tin.lyDoTuChoi()).isNull();
+                    assertThat(tin.lyDoNgungHienThi()).isNull();
+                });
+
+        tinDang.goTinDoViPham(tinId, "Tin vi phạm");
+        assertThat(tinDang.docTinCuaChuTheoId(chuId, tinId).orElseThrow())
+                .satisfies(tin -> {
+                    assertThat(tin.lyDoTuChoi()).isNull();
+                    assertThat(tin.lyDoNgungHienThi()).isEqualTo("Tin vi phạm");
+                });
+    }
+
+    @Test
+    @DirtiesContext
+    void tinTaiTroDuocChonNgauNhien(@Autowired InMemoryGoiDayTinRepository goiRepo) {
+        var chuId = taiKhoan.findByEmail("user@se347.local").orElseThrow().getId();
+        var coGoi = new HashSet<String>();
+        for (int i = 0; i < 10; i++) {
+            var tinId = taoTinDaDuyet(chuId, "Tài trợ ngẫu nhiên", "Mô tả", Instant.now(), "tt-" + i);
+            goiRepo.save(GoiDayTin.taoMoiDangHoatDong(tinId, Duration.ofDays(7), Instant.now()));
+            coGoi.add(tinId.toString());
+        }
+
+        var soLan = new HashMap<String, Integer>();
+        for (int i = 0; i < 300; i++) {
+            var taiTro = timKiem.timKiem(TAT_CA, 5).taiTro();
+            assertThat(taiTro).hasSize(5).extracting(dong -> dong.tinId()).doesNotHaveDuplicates();
+            taiTro.forEach(dong -> soLan.merge(dong.tinId().toString(), 1, Integer::sum));
+        }
+        assertThat(soLan.keySet()).isEqualTo(coGoi);
+        assertThat(Collections.max(soLan.values())).isLessThanOrEqualTo(3 * Collections.min(soLan.values()));
+    }
+
+    private TinGhiKetQua suaTin(UUID tinId, UUID chuId, Instant thoiDiem, String maYDinh) {
+        var tin = tinDang.timTinTheoId(tinId).orElseThrow();
+        var cu = tinDang.docPhienBan(tin.phienBanHienTaiId()).orElseThrow();
+        return tinDang.suaTinTrongTransaction(new DuLieuSuaTin(tinId, chuId, cu.id(), tin.phienBanCapNhat(),
+                cu.noiDung(), cu.anhIds(), "dat_so_bo", thoiDiem, maYDinh, "hash-" + maYDinh));
+    }
+
     private String timGrandParkId() {
         return timKiem.timKiem(TAT_CA, 5).tuNhien().stream()
                 .filter(dong -> dong.tieuDe().contains("Grand Park"))
@@ -239,6 +340,7 @@ class DemoInMemoryTests {
         anhTin.luuAnhTam(anhId, chuId, "listings/" + anhId + "/goc.png",
                 "listings/" + anhId + "/hien-thi.png", DinhDangAnh.PNG, 64);
         LocalDate thangVn = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).withDayOfMonth(1);
+        tinDang.datHanMucThangChoTest(chuId, thangVn, 0);
         var created = tinDang.taoTinMoiTrongTransaction(new DuLieuTaoTin(
                 chuId,
                 new NoiDungTinDauVao(
