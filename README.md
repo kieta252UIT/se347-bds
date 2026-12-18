@@ -14,6 +14,46 @@ Dự án website tìm kiếm, tra cứu và gợi ý bất động sản. Đư�
 
 ---
 
+## Triển Khai Nhanh Với Docker (Chế Độ Demo In-Memory — Sprint 2)
+
+Môi trường này chạy trọn bộ **Frontend + Backend + Caddy HTTPS (`https://localhost`)** hoàn toàn bằng `in-memory` mà không cần PostgreSQL hay Supabase ngoài.
+
+### 1. Khởi chạy
+
+```powershell
+docker compose up -d --build
+```
+
+Sau khi container `backend` ở trạng thái `healthy`, mở trình duyệt tại **`https://localhost`**.
+
+*(Tùy chọn — trên Windows, để trình duyệt tin cậy chứng chỉ nội bộ của Caddy và không hiện cảnh báo `https://localhost`:)*
+
+```powershell
+docker cp se347-deploy-s2-proxy-1:/data/caddy/pki/authorities/local/root.crt $env:TEMP\caddy-root.crt
+certutil -user -addstore Root $env:TEMP\caddy-root.crt
+```
+
+Dừng hệ thống:
+
+```powershell
+docker compose down
+```
+
+### 2. Tài khoản demo có sẵn
+
+Tất cả tài khoản mẫu dưới đây đã được xác minh email sẵn và dùng chung mật khẩu **`Demo@123456`** *(mã OTP demo khi đăng ký hoặc đặt lại mật khẩu mới: **`123456`**)*:
+
+| Vai trò | Email | Mật khẩu | Dữ liệu mẫu kèm theo |
+|---|---|---|---|
+| **Quản trị viên (`quan_tri_vien`)** | `admin@se347.local` | `Demo@123456` | Quản lý toàn bộ 4 tài khoản mẫu |
+| **Kiểm duyệt viên (`kiem_duyet_vien`)** | `kdv@se347.local` | `Demo@123456` | Có sẵn 1 tin `cho_kiem_duyet` trong hàng chờ |
+| **Người dùng 1 (`nguoi_dung`)** | `user@se347.local` | `Demo@123456` | Ví **500.000 đ**, sở hữu 3 tin đã duyệt (`can_ho`, `nha_rieng`, `dat`) |
+| **Người dùng 2 (`nguoi_dung`)** | `user2@se347.local` | `Demo@123456` | Ví **300.000 đ**, sở hữu 1 tin đang chờ duyệt |
+
+*(Lưu ý: Do sử dụng chế độ `in-memory`, toàn bộ dữ liệu thay đổi trong lúc chạy thử sẽ đặt lại về trạng thái mẫu ban đầu sau khi restart container `backend`.)*
+
+---
+
 ## Cấu Trúc Thư Mục Dự Án (Repository Structure)
 
 ```text
