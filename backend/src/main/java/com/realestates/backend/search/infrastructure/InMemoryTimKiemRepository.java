@@ -1,14 +1,12 @@
 package com.realestates.backend.search.infrastructure;
 
-import com.realestates.backend.auth.domain.TaiKhoan;
-import com.realestates.backend.auth.domain.TrangThaiTaiKhoan;
 import com.realestates.backend.auth.infrastructure.InMemoryTaiKhoanRepository;
 import com.realestates.backend.listing.domain.NoiDungTinDauVao;
-import com.realestates.backend.listing.domain.TinDangRepository;
 import com.realestates.backend.listing.infrastructure.InMemoryTinDangRepository;
 import com.realestates.backend.listing.infrastructure.InMemoryTinDangRepository.PhienBanLuuTru;
 import com.realestates.backend.listing.infrastructure.InMemoryTinDangRepository.TinLuuTru;
 import com.realestates.backend.search.domain.BoLocTimKiem;
+import com.realestates.backend.search.domain.QuyDoiGiaTimKiem;
 import com.realestates.backend.search.domain.TimKiemRepository;
 import com.realestates.backend.wallet.domain.GoiDayTin;
 import com.realestates.backend.wallet.infrastructure.InMemoryGoiDayTinRepository;
@@ -76,10 +74,7 @@ public class InMemoryTimKiemRepository implements TimKiemRepository {
         List<DongTin> sponsored = new ArrayList<>();
 
         for (TinLuuTru tin : allListings) {
-            if (!laTinCongKhai(tin)) {
-                continue;
-            }
-            if (!chuTinHoatDong(tin.chuId())) {
+            if (tin.chuTinCongKhai(taiKhoanRepository).isEmpty()) {
                 continue;
             }
             Optional<PhienBanLuuTru> pbOpt = tinDangRepository.docPhienBan(tin.phienBanDaDuyetId());
@@ -92,9 +87,10 @@ public class InMemoryTimKiemRepository implements TimKiemRepository {
                 continue;
             }
             DongTin row = toDongTin(tin, pb);
-            matched.add(row);
-            if (soTaiTroToiDa > 0 && laTinTaiTro(tin.id(), now)) {
+            if (laTinTaiTro(tin.id(), now)) {
                 sponsored.add(row);
+            } else {
+                matched.add(row);
             }
         }
 
@@ -114,26 +110,6 @@ public class InMemoryTimKiemRepository implements TimKiemRepository {
         return new KetQua(tuNhien, tongSo, taiTro, now);
     }
 
-    private boolean laTinCongKhai(TinLuuTru tin) {
-        if (tin.phienBanDaDuyetId() == null) {
-            return false;
-        }
-        String tt = tin.trangThai();
-        return !TinDangRepository.TRANG_THAI_DA_XOA.equals(tt)
-                && !"bi_go_vi_pham".equals(tt)
-                && !TinDangRepository.TRANG_THAI_BI_TU_CHOI.equals(tt);
-    }
-
-    private boolean chuTinHoatDong(UUID chuId) {
-        if (taiKhoanRepository == null) {
-            return true;
-        }
-        return taiKhoanRepository.findById(chuId)
-                .map(TaiKhoan::getTrangThai)
-                .map(st -> st == TrangThaiTaiKhoan.HOAT_DONG)
-                .orElse(true);
-    }
-
     private boolean laTinTaiTro(UUID tinId, Instant now) {
         if (goiDayTinRepository == null) {
             return false;
@@ -143,8 +119,8 @@ public class InMemoryTimKiemRepository implements TimKiemRepository {
             return false;
         }
         GoiDayTin goi = goiOpt.get();
-        return ("dang_hoat_dong".equals(goi.trangThai()) || "dang_hieu_luc".equals(goi.trangThai()))
-                && (goi.hetHanLuc() == null || goi.hetHanLuc().isAfter(now));
+        return "dang_hoat_dong".equals(goi.trangThai())
+                && goi.hetHanLuc() != null && goi.hetHanLuc().isAfter(now);
     }
 
     private static boolean khopBoLoc(NoiDungTinDauVao nd, BoLocTimKiem boLoc) {
@@ -166,6 +142,16 @@ public class InMemoryTimKiemRepository implements TimKiemRepository {
                 if (!text.contains(foldAscii(kw))) {
                     return false;
                 }
+            }
+        }
+        if (boLoc.giaMin() != null || boLoc.giaMax() != null) {
+            QuyDoiGiaTimKiem gia = QuyDoiGiaTimKiem.tu(
+                    nd.donViGia().getGiaTri(), boLoc.cheDoGia(), nd.giaGoc(), nd.dienTichM2());
+            if (boLoc.giaMin() != null && gia.tu().compareTo(boLoc.giaMin().multiply(gia.mau())) < 0) {
+                return false;
+            }
+            if (boLoc.giaMax() != null && gia.tu().compareTo(boLoc.giaMax().multiply(gia.mau())) > 0) {
+                return false;
             }
         }
         if (boLoc.dienTichMin() != null && nd.dienTichM2().compareTo(boLoc.dienTichMin()) < 0) {

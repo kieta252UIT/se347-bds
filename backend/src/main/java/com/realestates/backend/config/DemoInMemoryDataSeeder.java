@@ -16,7 +16,7 @@ import com.realestates.backend.listing.dto.TinGhiKetQua;
 import com.realestates.backend.listing.infrastructure.InMemoryAnhStorageAdapter;
 import com.realestates.backend.listing.infrastructure.InMemoryAnhTinRepository;
 import com.realestates.backend.listing.infrastructure.InMemoryTinDangRepository;
-import com.realestates.backend.wallet.domain.ViDienTu;
+import com.realestates.backend.wallet.application.ViDienTuApplicationService;
 import com.realestates.backend.wallet.infrastructure.InMemoryViDienTuRepository;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -48,6 +48,7 @@ public class DemoInMemoryDataSeeder implements ApplicationRunner {
     private final InMemoryTaiKhoanRepository taiKhoanRepository;
     private final InMemorySupabaseAuthAdapter authAdapter;
     private final InMemoryViDienTuRepository viDienTuRepository;
+    private final ViDienTuApplicationService viDienTuService;
     private final InMemoryAnhStorageAdapter anhStorageAdapter;
     private final InMemoryAnhTinRepository anhTinRepository;
     private final InMemoryTinDangRepository tinDangRepository;
@@ -56,6 +57,7 @@ public class DemoInMemoryDataSeeder implements ApplicationRunner {
             InMemoryTaiKhoanRepository taiKhoanRepository,
             InMemorySupabaseAuthAdapter authAdapter,
             InMemoryViDienTuRepository viDienTuRepository,
+            ViDienTuApplicationService viDienTuService,
             InMemoryAnhStorageAdapter anhStorageAdapter,
             InMemoryAnhTinRepository anhTinRepository,
             InMemoryTinDangRepository tinDangRepository
@@ -63,6 +65,7 @@ public class DemoInMemoryDataSeeder implements ApplicationRunner {
         this.taiKhoanRepository = taiKhoanRepository;
         this.authAdapter = authAdapter;
         this.viDienTuRepository = viDienTuRepository;
+        this.viDienTuService = viDienTuService;
         this.anhStorageAdapter = anhStorageAdapter;
         this.anhTinRepository = anhTinRepository;
         this.tinDangRepository = tinDangRepository;
@@ -232,7 +235,10 @@ public class DemoInMemoryDataSeeder implements ApplicationRunner {
         );
         taiKhoanRepository.save(account);
         authAdapter.seedVerifiedUser(supabaseId, email, DEMO_PASSWORD, hoTen, soDienThoai);
-        viDienTuRepository.save(ViDienTu.khoiTaoVoiSoDu(id, initialBalance));
+        viDienTuRepository.createIfAbsent(id);
+        if (initialBalance.signum() > 0) {
+            viDienTuService.khoiTaoSoDuThuNhatQuan(id, initialBalance, "Số dư ban đầu của ví demo");
+        }
         return account;
     }
 

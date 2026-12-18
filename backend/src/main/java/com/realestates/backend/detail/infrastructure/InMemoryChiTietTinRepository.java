@@ -1,11 +1,9 @@
 package com.realestates.backend.detail.infrastructure;
 
 import com.realestates.backend.auth.domain.TaiKhoan;
-import com.realestates.backend.auth.domain.TrangThaiTaiKhoan;
 import com.realestates.backend.auth.infrastructure.InMemoryTaiKhoanRepository;
 import com.realestates.backend.detail.domain.ChiTietTinRepository;
 import com.realestates.backend.listing.domain.NoiDungTinDauVao;
-import com.realestates.backend.listing.domain.TinDangRepository;
 import com.realestates.backend.listing.infrastructure.InMemoryTinDangRepository;
 import com.realestates.backend.listing.infrastructure.InMemoryTinDangRepository.PhienBanLuuTru;
 import com.realestates.backend.listing.infrastructure.InMemoryTinDangRepository.TinLuuTru;
@@ -62,19 +60,8 @@ public class InMemoryChiTietTinRepository implements ChiTietTinRepository {
             return Optional.empty();
         }
         TinLuuTru tin = tinOpt.get();
-        if (tin.phienBanDaDuyetId() == null) {
-            return Optional.empty();
-        }
-        String tt = tin.trangThai();
-        if (TinDangRepository.TRANG_THAI_DA_XOA.equals(tt)
-                || "bi_go_vi_pham".equals(tt)
-                || TinDangRepository.TRANG_THAI_BI_TU_CHOI.equals(tt)) {
-            return Optional.empty();
-        }
-        Optional<TaiKhoan> chuOpt = taiKhoanRepository != null
-                ? taiKhoanRepository.findById(tin.chuId())
-                : Optional.empty();
-        if (chuOpt.isPresent() && chuOpt.get().getTrangThai() != TrangThaiTaiKhoan.HOAT_DONG) {
+        Optional<TaiKhoan> chuOpt = tin.chuTinCongKhai(taiKhoanRepository);
+        if (chuOpt.isEmpty()) {
             return Optional.empty();
         }
         Optional<PhienBanLuuTru> pbOpt = tinDangRepository.docPhienBan(tin.phienBanDaDuyetId());
@@ -89,8 +76,7 @@ public class InMemoryChiTietTinRepository implements ChiTietTinRepository {
                 anh.add(new AnhChiTiet(pb.anhIds().get(i), i + 1));
             }
         }
-        String hoTen = chuOpt.map(TaiKhoan::getHoTen).orElse("Chủ tin demo");
-        String soDienThoai = chuOpt.map(TaiKhoan::getSoDienThoai).orElse(null);
+        TaiKhoan chu = chuOpt.get();
 
         return Optional.of(new DongChiTiet(
                 tin.id(),
@@ -109,8 +95,8 @@ public class InMemoryChiTietTinRepository implements ChiTietTinRepository {
                 parseDecimal(nd.viDo()),
                 parseDecimal(nd.kinhDo()),
                 pb.taoLuc(),
-                hoTen,
-                soDienThoai,
+                chu.getHoTen(),
+                chu.getSoDienThoai(),
                 anh
         ));
     }

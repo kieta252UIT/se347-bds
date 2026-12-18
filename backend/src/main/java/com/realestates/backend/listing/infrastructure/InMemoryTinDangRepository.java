@@ -1,5 +1,8 @@
 package com.realestates.backend.listing.infrastructure;
 
+import com.realestates.backend.auth.domain.TaiKhoan;
+import com.realestates.backend.auth.domain.TaiKhoanRepository;
+import com.realestates.backend.auth.domain.TrangThaiTaiKhoan;
 import com.realestates.backend.listing.domain.HanMucThangHelper;
 import com.realestates.backend.listing.domain.NoiDungTinDauVao;
 import com.realestates.backend.listing.domain.QuyTacQuanLyTin;
@@ -32,6 +35,14 @@ public class InMemoryTinDangRepository implements TinDangRepository {
             UUID phienBanDaDuyetId,
             long phienBanCapNhat
     ) {
+        /** BR-01: tin chờ duyệt lại vẫn có thể giữ mã phiên bản đã duyệt cũ. */
+        public Optional<TaiKhoan> chuTinCongKhai(TaiKhoanRepository taiKhoanRepository) {
+            if (!TRANG_THAI_DA_DUYET.equals(trangThai) || phienBanDaDuyetId == null || taiKhoanRepository == null) {
+                return Optional.empty();
+            }
+            return taiKhoanRepository.findById(chuId)
+                    .filter(chu -> chu.getTrangThai() == TrangThaiTaiKhoan.HOAT_DONG);
+        }
     }
 
     public record PhienBanLuuTru(

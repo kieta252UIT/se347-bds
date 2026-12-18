@@ -15,6 +15,7 @@ Backend dùng cấu hình `demo-inmemory`, lưu dữ liệu trong RAM, không d�
 
 Máy chỉ cần cài **Git** và **Docker Desktop**. Mở Docker Desktop và đợi Docker Engine chạy.
 Đảm bảo hai cổng TCP **80** và **443** còn trống.
+Bản demo chỉ cho phép truy cập từ máy này.
 Lần build đầu cần kết nối Internet để tải các image và thư viện.
 
 ### 1. Lấy mã nguồn
