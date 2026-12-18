@@ -338,9 +338,10 @@ function ListingCard({
 }
 
 export function MyPropertiesPage() {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, user } = useAuth();
   const navigate = useNavigate();
-  const [previewSignedIn, setPreviewSignedIn] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reload, setReload] = useState(0);
   const [listings, setListings] = useState<MyListingItem[]>([]);
   const [isFetching, setIsFetching] = useState(true);
 
@@ -364,12 +365,16 @@ export function MyPropertiesPage() {
 
   useEffect(() => {
     if (!isAuthenticated) return;
-    let isCancelled = false;
+    const request = new AbortController();
     setIsFetching(true);
+    setLoadFailed(false);
+    setListings([]);
+    setBoostInfoMap({});
+    setPage(1);
     listingService
-      .fetchMyListings()
+      .fetchMyListings(request.signal)
       .then(async (items) => {
-        if (isCancelled) return;
+        if (request.signal.aborted) return;
         setListings(items);
         const approvedItems = items.filter((it) => it.status === "approved");
         if (approvedItems.length > 0) {
@@ -379,7 +384,7 @@ export function MyPropertiesPage() {
               quote: await walletService.getBoostQuote(String(it.id)),
             }))
           );
-          if (isCancelled) return;
+          if (request.signal.aborted) return;
           const nextMap: Record<string, ThongTinMuaGoiResponse["goiHienTai"]> =
             {};
           for (const res of quoteResults) {
@@ -390,15 +395,14 @@ export function MyPropertiesPage() {
           setBoostInfoMap(nextMap);
         }
       })
+      .catch(() => {
+        if (!request.signal.aborted) setLoadFailed(true);
+      })
       .finally(() => {
-        if (!isCancelled) {
-          setIsFetching(false);
-        }
+        if (!request.signal.aborted) setIsFetching(false);
       });
-    return () => {
-      isCancelled = true;
-    };
-  }, [isAuthenticated]);
+    return () => request.abort();
+  }, [isAuthenticated, user?.id, reload]);
 
   const [activeFilter, setActiveFilter] = useState<ListingFilter>("all");
   const [page, setPage] = useState(1);
@@ -562,7 +566,6 @@ export function MyPropertiesPage() {
             : item
         )
       );
-      listingService.removeUserListing(deleteTarget.id);
       toast.success(
         `Đã xóa tin đăng “${deleteTarget.title}”.`,
         "Xóa thành công"
@@ -613,7 +616,7 @@ export function MyPropertiesPage() {
     );
   }
 
-  if (!isAuthenticated && !previewSignedIn) {
+  if (!isAuthenticated) {
     return (
       <section className="mp-guest-stage">
         <div className="mp-guest-card">
@@ -631,13 +634,6 @@ export function MyPropertiesPage() {
             <Link className="mp-secondary-btn" to="/tim-kiem">
               Tiếp tục tìm kiếm
             </Link>
-            <button
-              type="button"
-              className="mp-secondary-btn"
-              onClick={() => setPreviewSignedIn(true)}
-            >
-              Xem trước danh sách mẫu
-            </button>
           </div>
         </div>
       </section>
@@ -681,24 +677,27 @@ export function MyPropertiesPage() {
                 className={activeFilter === filter.id ? "active" : ""}
                 onClick={() => selectFilter(filter.id)}
               >
-                {filter.label} ({count})
+                {filter.label}{!loadFailed && !isFetching && ` (${count})`}
               </button>
             );
           })}
         </div>
 
         <div className="mp-listings" role="tabpanel">
-          {visibleListings.length > 0 ? (
+          {loadFailed ? (
+            <div className="mp-empty-state" role="alert">
+              <p>Không tải được danh sách tin đăng. Vui lòng thử lại.</p>
+              <button type="button" className="mp-secondary-btn" onClick={() => setReload((n) => n + 1)}>
+                Thử lại
+              </button>
+            </div>
+          ) : visibleListings.length > 0 ? (
             visibleListings.map((listing) => (
               <ListingCard
                 key={listing.id}
                 listing={listing}
                 boostInfo={boostInfoMap[String(listing.id)]}
-                onView={(item) => {
-                  navigate(`/tin-dang/${item.id}`, {
-                    state: { previewMyListing: item },
-                  });
-                }}
+                onView={(item) => navigate(`/quan-ly-tin/${item.id}`)}
                 onEdit={(item) => {
                   navigate("/dang-tin", {
                     state: {

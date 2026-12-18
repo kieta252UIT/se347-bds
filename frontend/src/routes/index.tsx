@@ -40,6 +40,7 @@ export const router = createBrowserRouter([
       {
         element: <ProtectedRoute />,
         children: [
+          { path: "quan-ly-tin/:ownerId", element: <PropertyDetailPage /> },
           { path: "dang-tin", lazy: taiKhiMo(() => import("@/pages/user/CreatePropertyPage"), "CreatePropertyPage") },
           { path: "tin-da-luu", lazy: taiKhiMo(() => import("@/pages/user/SavedPropertiesPage"), "SavedPropertiesPage") },
           { path: "vi-tien", lazy: taiKhiMo(() => import("@/pages/user/WalletPage"), "WalletPage") },

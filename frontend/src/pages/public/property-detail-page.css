@@ -216,6 +216,19 @@
   box-shadow: 0 8px 24px rgb(18 43 34 / 4%);
 }
 
+.pdp-owner-status {
+  margin-bottom: 12px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: #edf6f2;
+  color: #165b48;
+  overflow-wrap: anywhere;
+}
+
+.pdp-owner-status p {
+  margin: 6px 0 0;
+}
+
 .pdp-title {
   margin: 0 0 12px;
   color: #12271f;

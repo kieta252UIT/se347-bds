@@ -139,6 +139,7 @@ export function WalletPage() {
   const [bottomTab, setBottomTab] = useState<BottomHistoryTab>("ledger");
 
   const [wallet, setWallet] = useState<ViDienTuResponse | null>(null);
+  const [listingsFailed, setListingsFailed] = useState(false);
   const [approvedListings, setApprovedListings] = useState<MyListingItem[]>([]);
   const [isLoadingWallet, setIsLoadingWallet] = useState<boolean>(true);
   const [selectedListingId, setSelectedListingId] = useState<string>("");
@@ -255,6 +256,7 @@ export function WalletPage() {
         listingService.fetchMyListings(),
       ]);
 
+      setListingsFailed(listingsResult.status === "rejected");
       if (listingsResult.status === "fulfilled") {
         const approved = listingsResult.value.filter(
           (item) => item.status === "approved"
@@ -770,7 +772,16 @@ export function WalletPage() {
             <>
               <h2>Đăng ký / Cộng dồn Gói Đẩy Tin</h2>
 
-              {approvedListings.length === 0 ? (
+              {isLoadingWallet ? (
+                <p role="status">Đang tải danh sách tin đăng…</p>
+              ) : listingsFailed ? (
+                <div className="wp-empty-listings" role="alert">
+                  <p>Không tải được danh sách tin để mua gói.</p>
+                  <button type="button" className="mp-secondary-btn" onClick={() => void loadWalletAndListings()}>
+                    Thử lại
+                  </button>
+                </div>
+              ) : approvedListings.length === 0 ? (
                 <div className="wp-empty-listings">
                   <p>
                     Bạn hiện chưa có tin đăng nào ở trạng thái{" "}

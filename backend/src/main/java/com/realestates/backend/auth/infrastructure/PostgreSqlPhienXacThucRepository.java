@@ -95,13 +95,16 @@ public class PostgreSqlPhienXacThucRepository implements PhienXacThucRepository,
     @Override
     public PhienXacThuc save(PhienXacThuc phien) {
         Objects.requireNonNull(phien, "phien không được null");
+        // PostgreSQL giữ ID phiên Supabase để bảo toàn ràng buộc UNIQUE sau khi dọn token.
         String sql = """
                 INSERT INTO se214.phien_xac_thuc (
                     id, tai_khoan_id, ma_cookie_bam, moc_thu_hoi_luc_cap, tao_luc,
                     thu_hoi_luc, ly_do_thu_hoi, supabase_session_id, access_token_ma_hoa,
                     refresh_token_ma_hoa, access_token_het_han_luc, phien_ban_khoa_ma_hoa,
                     phien_ban_cap_nhat, refresh_lease_id, refresh_lease_den_luc, can_thu_hoi_provider
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?,
+                    COALESCE(?, (SELECT supabase_session_id FROM se214.phien_xac_thuc WHERE id = ?)),
+                    ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (id) DO UPDATE SET
                     tai_khoan_id = EXCLUDED.tai_khoan_id,
                     ma_cookie_bam = EXCLUDED.ma_cookie_bam,
@@ -127,6 +130,7 @@ public class PostgreSqlPhienXacThucRepository implements PhienXacThucRepository,
                 toTimestamp(phien.getThuHoiLuc()),
                 phien.getLyDoThuHoi(),
                 phien.getSupabaseSessionId(),
+                phien.getId(),
                 phien.getAccessTokenMaHoa(),
                 phien.getRefreshTokenMaHoa(),
                 toTimestamp(phien.getAccessTokenHetHanLuc()),
@@ -197,6 +201,13 @@ public class PostgreSqlPhienXacThucRepository implements PhienXacThucRepository,
                 UPDATE se214.phien_xac_thuc
                 SET thu_hoi_luc = ?,
                     ly_do_thu_hoi = ?,
+                    access_token_ma_hoa = NULL,
+                    refresh_token_ma_hoa = NULL,
+                    access_token_het_han_luc = NULL,
+                    phien_ban_khoa_ma_hoa = NULL,
+                    phien_ban_cap_nhat = phien_ban_cap_nhat + 1,
+                    refresh_lease_id = NULL,
+                    refresh_lease_den_luc = NULL,
                     can_thu_hoi_provider = false
                 WHERE tai_khoan_id = ?
                   AND thu_hoi_luc IS NULL
@@ -322,18 +333,19 @@ public class PostgreSqlPhienXacThucRepository implements PhienXacThucRepository,
         Timestamp thuHoiTs = rs.getTimestamp("thu_hoi_luc");
         Instant thuHoiLuc = thuHoiTs != null ? thuHoiTs.toInstant() : null;
         String lyDoThuHoi = rs.getString("ly_do_thu_hoi");
-        UUID supabaseSessionId = rs.getObject("supabase_session_id", UUID.class);
-        byte[] accessToken = rs.getBytes("access_token_ma_hoa");
-        byte[] refreshToken = rs.getBytes("refresh_token_ma_hoa");
-        Timestamp expTs = rs.getTimestamp("access_token_het_han_luc");
+        boolean canThuHoi = rs.getBoolean("can_thu_hoi_provider");
+        // Phiên đã thu hồi và không còn chờ Supabase không được dùng lại credential cũ.
+        boolean docCredential = thuHoiLuc == null || canThuHoi;
+        UUID supabaseSessionId = docCredential ? rs.getObject("supabase_session_id", UUID.class) : null;
+        byte[] accessToken = docCredential ? rs.getBytes("access_token_ma_hoa") : null;
+        byte[] refreshToken = docCredential ? rs.getBytes("refresh_token_ma_hoa") : null;
+        Timestamp expTs = docCredential ? rs.getTimestamp("access_token_het_han_luc") : null;
         Instant accessExpLuc = expTs != null ? expTs.toInstant() : null;
-        String keyVersion = rs.getString("phien_ban_khoa_ma_hoa");
+        String keyVersion = docCredential ? rs.getString("phien_ban_khoa_ma_hoa") : null;
         long version = rs.getLong("phien_ban_cap_nhat");
         UUID leaseId = rs.getObject("refresh_lease_id", UUID.class);
         Timestamp leaseTs = rs.getTimestamp("refresh_lease_den_luc");
         Instant leaseDenLuc = leaseTs != null ? leaseTs.toInstant() : null;
-        boolean canThuHoi = rs.getBoolean("can_thu_hoi_provider");
-
         return new PhienXacThuc(
                 id,
                 taiKhoanId,

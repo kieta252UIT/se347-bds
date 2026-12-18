@@ -81,28 +81,20 @@ export interface MyListingItem {
 /**
  * Cấu trúc dữ liệu tin trả về từ GET /api/me/listings
  */
-export interface ServerListingResponse {
+export interface ServerListingResponse extends Omit<CreateListingPayload, "giaGoc" | "dienTichM2" | "viDo" | "kinhDo"> {
   id: string;
-  tieuDe?: string;
-  moTa?: string;
-  loaiGiaoDich?: LoaiGiaoDichApi;
-  loaiBds?: LoaiBdsApi;
-  giaGoc?: string | number;
-  donViGia?: DonViGiaApi;
-  dienTichM2?: string | number;
-  diaChi?: string;
-  khuVuc?: string;
-  viDo?: string | number;
-  kinhDo?: string | number;
-  trangThai?: string;
-  lyDoTuChoi?: string;
-  lyDoNgungHienThi?: string | null;
-  phienBanHienTaiId?: string;
-  soPhienBan?: number;
-  phienBanCapNhat?: number;
-  ngayDang?: string;
-  anhIds?: string[];
-  anhDaiDienUrl?: string;
+  giaGoc: string | number;
+  dienTichM2: string | number;
+  viDo: string | number;
+  kinhDo: string | number;
+  trangThai: string;
+  lyDoTuChoi: string | null;
+  lyDoNgungHienThi: string | null;
+  phienBanHienTaiId: string;
+  soPhienBan: number;
+  phienBanCapNhat: number;
+  ngayDang: string | null;
+  anhDaiDienUrl: string | null;
 }
 
 /**

@@ -1,3 +1,4 @@
+import { useSearchParams } from "react-router";
 import { useCallback, useEffect, useState } from "react";
 import { DieuChinhViModal } from "@/components/admin/DieuChinhViModal";
 import { toast } from "@/stores/useToastStore";
@@ -119,7 +120,10 @@ function useIdemIntent<T>(kind: IdemKind, userId: string | undefined) {
 }
 
 export function UserManagementPage() {
-  const [tab, setTab] = useState<Tab>("ALL");
+  const [params, setParams] = useSearchParams();
+  const tab: Tab = params.get("tab") === "de-xuat-khoa" ? "PROPOSED_LOCK"
+    : params.get("tab") === "da-khoa" ? "LOCKED" : "ALL";
+  const requestedId = tab === "PROPOSED_LOCK" ? params.get("phieu") : null;
   const [roleFilter, setRoleFilter] = useState<"ALL" | VaiTroTaiKhoan>("ALL");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "hoat_dong" | "bi_khoa">("ALL");
   const [searchInput, setSearchInput] = useState("");
@@ -240,13 +244,20 @@ export function UserManagementPage() {
   }, [tab, page, searchQuery, roleFilter, statusFilter, reloadTick, queryKey]);
 
   const changeTab = (next: Tab) => {
-    setTab(next);
+    setParams(next === "ALL" ? {} : { tab: next === "LOCKED" ? "da-khoa" : "de-xuat-khoa" });
     setPage(0);
   };
 
   const ready = loadedKey === queryKey;
   const shownAccounts = ready ? accounts : [];
   const shownRequests = ready ? requests : [];
+  useEffect(() => {
+    if (!requestedId || !ready || page !== 0) return;
+    const row = document.getElementById(`lock-request-${requestedId}`);
+    if (row) row.scrollIntoView({ block: "center" });
+    else toast.info("Phiếu đã chọn không còn trong trang này. Hãy kiểm tra danh sách mới nhất.");
+  }, [requestedId, ready, page]);
+
   const total = !ready ? 0 : tab === "PROPOSED_LOCK" ? requestsTotal : accountsTotal;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
@@ -580,7 +591,7 @@ export function UserManagementPage() {
               </thead>
               <tbody>
                 {shownRequests.map((req) => (
-                  <tr key={req.id}>
+                  <tr key={req.id} id={`lock-request-${req.id}`} className={requestedId === req.id ? "selected-row" : undefined}>
                     <td>
                       <div style={{ fontWeight: 700, color: "#0f172a" }}>{req.taiKhoanBiDeXuat.hoTen}</div>
                       <div style={{ fontSize: "0.78rem", color: "#475569" }}>{req.taiKhoanBiDeXuat.email}</div>
