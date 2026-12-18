@@ -6,18 +6,20 @@ import com.realestates.backend.listing.infrastructure.InMemoryTinDangRepository;
 import com.realestates.backend.listing.infrastructure.InMemoryTinDangRepository.PhienBanLuuTru;
 import com.realestates.backend.listing.infrastructure.InMemoryTinDangRepository.TinLuuTru;
 import com.realestates.backend.search.domain.BoLocTimKiem;
+import com.realestates.backend.search.domain.ChuanHoaTimKiem;
 import com.realestates.backend.search.domain.QuyDoiGiaTimKiem;
+import com.realestates.backend.search.domain.SapXepTin;
 import com.realestates.backend.search.domain.TimKiemRepository;
 import com.realestates.backend.wallet.domain.GoiDayTin;
 import com.realestates.backend.wallet.infrastructure.InMemoryGoiDayTinRepository;
 import java.math.BigDecimal;
-import java.text.Normalizer;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -69,8 +71,13 @@ public class InMemoryTimKiemRepository implements TimKiemRepository {
             return new KetQua(List.of(), 0, List.of(), now);
         }
 
+        Set<String> tuKhoaChuan = boLoc.coTuKhoa() ? chuanHoaTuKhoa(boLoc.tuKhoa()) : Set.of();
+        if (boLoc.coTuKhoa() && tuKhoaChuan.isEmpty()) {
+            return new KetQua(List.of(), 0, List.of(), now);
+        }
+
         List<TinLuuTru> allListings = tinDangRepository.docTatCaTin();
-        List<DongTin> matched = new ArrayList<>();
+        List<DongTinXepHang> matched = new ArrayList<>();
         List<DongTin> sponsored = new ArrayList<>();
 
         for (TinLuuTru tin : allListings) {
@@ -83,27 +90,40 @@ public class InMemoryTimKiemRepository implements TimKiemRepository {
             }
             PhienBanLuuTru pb = pbOpt.get();
             NoiDungTinDauVao nd = pb.noiDung();
-            if (!khopBoLoc(nd, boLoc)) {
+            if (!khopBoLocKhongTuKhoa(nd, boLoc)) {
+                continue;
+            }
+            double hang = boLoc.coTuKhoa() ? tinhDiemKhop(nd, tuKhoaChuan) : 0.0;
+            if (hang < 0) {
                 continue;
             }
             DongTin row = toDongTin(tin, pb);
             if (laTinTaiTro(tin.id(), now)) {
                 sponsored.add(row);
             } else {
-                matched.add(row);
+                matched.add(new DongTinXepHang(row, hang));
             }
         }
 
-        Comparator<DongTin> order = Comparator
+        Comparator<DongTinXepHang> naturalOrder = (boLoc.sapXep() == SapXepTin.MAC_DINH && boLoc.coTuKhoa())
+                ? Comparator.comparingDouble(DongTinXepHang::hang).reversed()
+                        .thenComparing(d -> d.dong().ngayDang(), Comparator.reverseOrder())
+                        .thenComparing(d -> d.dong().tinId())
+                : Comparator.comparing((DongTinXepHang d) -> d.dong().ngayDang(), Comparator.reverseOrder())
+                        .thenComparing(d -> d.dong().tinId());
+        matched.sort(naturalOrder);
+
+        Comparator<DongTin> sponsoredOrder = Comparator
                 .comparing(DongTin::ngayDang, Comparator.reverseOrder())
                 .thenComparing(DongTin::tinId);
-        matched.sort(order);
-        sponsored.sort(order);
+        sponsored.sort(sponsoredOrder);
 
         long tongSo = matched.size();
         int fromIndex = Math.min(boLoc.trang() * boLoc.kichThuoc(), matched.size());
         int toIndex = Math.min(fromIndex + boLoc.kichThuoc(), matched.size());
-        List<DongTin> tuNhien = matched.subList(fromIndex, toIndex);
+        List<DongTin> tuNhien = matched.subList(fromIndex, toIndex).stream()
+                .map(DongTinXepHang::dong)
+                .toList();
         List<DongTin> taiTro = soTaiTroToiDa > 0
                 ? sponsored.subList(0, Math.min(soTaiTroToiDa, sponsored.size()))
                 : List.of();
@@ -123,7 +143,7 @@ public class InMemoryTimKiemRepository implements TimKiemRepository {
                 && goi.hetHanLuc() != null && goi.hetHanLuc().isAfter(now);
     }
 
-    private static boolean khopBoLoc(NoiDungTinDauVao nd, BoLocTimKiem boLoc) {
+    private static boolean khopBoLocKhongTuKhoa(NoiDungTinDauVao nd, BoLocTimKiem boLoc) {
         if (boLoc.loaiGiaoDich() != null && nd.loaiGiaoDich() != boLoc.loaiGiaoDich()) {
             return false;
         }
@@ -131,15 +151,10 @@ public class InMemoryTimKiemRepository implements TimKiemRepository {
             return false;
         }
         if (boLoc.khuVuc() != null && !boLoc.khuVuc().isBlank()) {
-            String khuVucNorm = foldAscii(nd.khuVuc());
-            if (!khuVucNorm.contains(foldAscii(boLoc.khuVuc()))) {
-                return false;
-            }
-        }
-        if (boLoc.coTuKhoa()) {
-            String text = foldAscii(nd.tieuDe() + " " + nd.moTa() + " " + nd.diaChi() + " " + nd.khuVuc());
-            for (String kw : boLoc.tuKhoa()) {
-                if (!text.contains(foldAscii(kw))) {
+            String khuVucLoc = ChuanHoaTimKiem.chuanHoaKhuVuc(boLoc.khuVuc());
+            if (!khuVucLoc.isEmpty()) {
+                String khuVucTin = ChuanHoaTimKiem.chuanHoaKhuVuc(safe(nd.khuVuc()) + " " + safe(nd.diaChi()));
+                if (!khuVucTin.contains(khuVucLoc)) {
                     return false;
                 }
             }
@@ -207,14 +222,52 @@ public class InMemoryTimKiemRepository implements TimKiemRepository {
         }
     }
 
-    private static String foldAscii(String input) {
-        if (input == null) {
-            return "";
+    private static Set<String> chuanHoaTuKhoa(List<String> tuKhoa) {
+        Set<String> ketQua = new LinkedHashSet<>();
+        for (String kw : tuKhoa) {
+            ketQua.addAll(ChuanHoaTimKiem.tachTu(ChuanHoaTimKiem.chuanHoaKhuVuc(safe(kw))));
         }
-        String decomposed = Normalizer.normalize(input, Normalizer.Form.NFD)
-                .replaceAll("\\p{InCombiningDiacriticalMarks}+", "")
-                .replace('đ', 'd')
-                .replace('Đ', 'D');
-        return decomposed.toLowerCase(Locale.ROOT).trim();
+        return ketQua;
+    }
+
+    private static double tinhDiemKhop(NoiDungTinDauVao nd, Set<String> tuKhoaChuan) {
+        if (tuKhoaChuan.isEmpty()) {
+            return 0.0;
+        }
+        Set<String> tuTieuDe = tachTapTu(safe(nd.tieuDe()));
+        Set<String> tuDiaDiem = tachTapTu(safe(nd.khuVuc()) + " " + safe(nd.diaChi()));
+        Set<String> tuMoTa = tachTapTu(safe(nd.moTa()));
+
+        double hang = 0.0;
+        for (String tu : tuKhoaChuan) {
+            boolean trongTieuDe = tuTieuDe.contains(tu);
+            boolean trongDiaDiem = tuDiaDiem.contains(tu);
+            boolean trongMoTa = tuMoTa.contains(tu);
+            if (!trongTieuDe && !trongDiaDiem && !trongMoTa) {
+                return -1.0;
+            }
+            // Trọng số khớp với vector_tim_kiem (A=tieu_de 1.0, B=khu_vuc+dia_chi 0.4, C=mo_ta 0.2).
+            if (trongTieuDe) {
+                hang += 1.0;
+            }
+            if (trongDiaDiem) {
+                hang += 0.4;
+            }
+            if (trongMoTa) {
+                hang += 0.2;
+            }
+        }
+        return hang;
+    }
+
+    private static Set<String> tachTapTu(String raw) {
+        return Set.copyOf(ChuanHoaTimKiem.tachTu(ChuanHoaTimKiem.chuanHoaKhuVuc(raw)));
+    }
+
+    private static String safe(String input) {
+        return input == null ? "" : input;
+    }
+
+    private record DongTinXepHang(DongTin dong, double hang) {
     }
 }

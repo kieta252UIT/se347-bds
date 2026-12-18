@@ -2,17 +2,22 @@ package com.realestates.backend.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.realestates.backend.auth.application.AuthLoginService;
 import com.realestates.backend.auth.domain.TrangThaiTaiKhoan;
 import com.realestates.backend.auth.infrastructure.InMemoryTaiKhoanRepository;
 import com.realestates.backend.detail.domain.ChiTietTinRepository;
+import com.realestates.backend.listing.domain.DinhDangAnh;
 import com.realestates.backend.listing.domain.DonViGiaTin;
 import com.realestates.backend.listing.domain.LoaiBds;
 import com.realestates.backend.listing.domain.LoaiGiaoDich;
 import com.realestates.backend.listing.domain.NoiDungTinDauVao;
+import com.realestates.backend.listing.domain.TinDangRepository;
 import com.realestates.backend.listing.domain.TinDangRepository.DuLieuSuaTin;
+import com.realestates.backend.listing.domain.TinDangRepository.DuLieuTaoTin;
+import com.realestates.backend.listing.infrastructure.InMemoryAnhTinRepository;
 import com.realestates.backend.listing.infrastructure.InMemoryTinDangRepository;
 import com.realestates.backend.search.domain.BoLocTimKiem;
 import com.realestates.backend.search.domain.KieuGia;
@@ -26,7 +31,11 @@ import com.realestates.backend.wallet.infrastructure.InMemoryGiaoDichViRepositor
 import com.realestates.backend.wallet.infrastructure.InMemoryViDienTuRepository;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -44,6 +53,7 @@ class DemoInMemoryTests {
 
     @Autowired InMemoryTaiKhoanRepository taiKhoan;
     @Autowired InMemoryTinDangRepository tinDang;
+    @Autowired InMemoryAnhTinRepository anhTin;
     @Autowired TimKiemRepository timKiem;
     @Autowired ChiTietTinRepository chiTiet;
 
@@ -143,5 +153,117 @@ class DemoInMemoryTests {
             assertThat(ketQua.tuNhien()).containsExactly(tin.getLast());
             assertThat(ketQua.taiTro()).hasSize(gioiHan).isSubsetOf(mua).doesNotHaveDuplicates();
         }
+    }
+
+    @Test
+    void locKhuVucBoQuaDauCauVaCachViet(@Autowired MockMvc mvc) throws Exception {
+        String grandParkId = timGrandParkId();
+        for (String khuVuc : List.of("TP. Thủ Đức, TP. Hồ Chí Minh", "Thu Duc")) {
+            mvc.perform(get("/api/listings").param("khuVuc", khuVuc))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.tuNhien.tongSo").value(1))
+                    .andExpect(jsonPath("$.tuNhien.noiDung.length()").value(1))
+                    .andExpect(jsonPath("$.tuNhien.noiDung[0].id").value(grandParkId));
+        }
+    }
+
+    @Test
+    void locTuKhoaKhopNguyenTuKhongKhopChuoiCon(@Autowired MockMvc mvc) throws Exception {
+        String grandParkId = timGrandParkId();
+        mvc.perform(get("/api/listings").param("tuKhoa", "par"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tuNhien.tongSo").value(0))
+                .andExpect(jsonPath("$.tuNhien.noiDung.length()").value(0));
+
+        for (String tuKhoa : List.of("park", "grand park")) {
+            mvc.perform(get("/api/listings").param("tuKhoa", tuKhoa))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.tuNhien.tongSo").value(1))
+                    .andExpect(jsonPath("$.tuNhien.noiDung.length()").value(1))
+                    .andExpect(jsonPath("$.tuNhien.noiDung[0].id").value(grandParkId));
+        }
+    }
+
+    @Test
+    @DirtiesContext
+    void sapXepMacDinhUuTienDoKhopTuKhoaTruocPhanTrang(@Autowired MockMvc mvc) throws Exception {
+        UUID chuId = taiKhoan.findByEmail("user2@se347.local").orElseThrow().getId();
+        Instant now = Instant.now();
+        String tuKhoaRieng = "kimcuongxephang";
+
+        UUID tinCuKhopTieuDe = taoTinDaDuyet(
+                chuId,
+                "Căn hộ " + tuKhoaRieng + " mặt tiền thoáng mát",
+                "Mô tả trung tính không chứa từ khóa thử nghiệm",
+                now.minusSeconds(600),
+                "test-rank-title"
+        );
+        UUID tinMoiKhopMoTa = taoTinDaDuyet(
+                chuId,
+                "Nhà phố trung tâm Quận 1",
+                "Thông tin chi tiết có nhắc " + tuKhoaRieng + " ở phần mô tả",
+                now.minusSeconds(60),
+                "test-rank-desc"
+        );
+
+        mvc.perform(get("/api/listings")
+                        .param("tuKhoa", tuKhoaRieng)
+                        .param("kichThuoc", "1")
+                        .param("sapXep", "mac_dinh"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tuNhien.tongSo").value(2))
+                .andExpect(jsonPath("$.tuNhien.noiDung.length()").value(1))
+                .andExpect(jsonPath("$.tuNhien.noiDung[0].id").value(tinCuKhopTieuDe.toString()));
+
+        mvc.perform(get("/api/listings")
+                        .param("tuKhoa", tuKhoaRieng)
+                        .param("kichThuoc", "1")
+                        .param("sapXep", "moi_nhat"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tuNhien.tongSo").value(2))
+                .andExpect(jsonPath("$.tuNhien.noiDung.length()").value(1))
+                .andExpect(jsonPath("$.tuNhien.noiDung[0].id").value(tinMoiKhopMoTa.toString()));
+    }
+
+    private String timGrandParkId() {
+        return timKiem.timKiem(TAT_CA, 5).tuNhien().stream()
+                .filter(dong -> dong.tieuDe().contains("Grand Park"))
+                .findFirst()
+                .orElseThrow()
+                .tinId()
+                .toString();
+    }
+
+    private UUID taoTinDaDuyet(UUID chuId, String tieuDe, String moTa, Instant thoiDiem, String maYDinh) {
+        UUID anhId = UUID.randomUUID();
+        anhTin.luuAnhTam(anhId, chuId, "listings/" + anhId + "/goc.png",
+                "listings/" + anhId + "/hien-thi.png", DinhDangAnh.PNG, 64);
+        LocalDate thangVn = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).withDayOfMonth(1);
+        var created = tinDang.taoTinMoiTrongTransaction(new DuLieuTaoTin(
+                chuId,
+                new NoiDungTinDauVao(
+                        tieuDe,
+                        moTa,
+                        LoaiGiaoDich.BAN,
+                        LoaiBds.CAN_HO,
+                        new BigDecimal("2500000000"),
+                        DonViGiaTin.VND_TONG,
+                        new BigDecimal("60.0"),
+                        "10 Lê Lợi, Phường Bến Nghé",
+                        "Quận 1, TP. Hồ Chí Minh",
+                        "10.775600",
+                        "106.701900"
+                ),
+                List.of(anhId),
+                "dat_so_bo",
+                thangVn,
+                thoiDiem,
+                maYDinh,
+                "hash-" + maYDinh,
+                "{\"nguon\":\"test\"}"
+        ));
+        tinDang.datTrangThaiTinChoTest(created.tinId(), TinDangRepository.TRANG_THAI_DA_DUYET,
+                created.phienBanHienTaiId());
+        return created.tinId();
     }
 }
