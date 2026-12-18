@@ -61,8 +61,7 @@ export interface MyListingItem {
   id: string; // UUID hoặc id định danh
   title: string;
   price: string;
-  priceVnd?: number;
-  area: number;
+  area: string;
   address: string;
   wardId?: number;
   city?: string;
@@ -79,12 +78,11 @@ export interface MyListingItem {
 }
 
 /**
- * Cấu trúc dữ liệu tin trả về từ GET /api/me/listings
+ * GET /api/me/listings và GET /api/me/listings/{id} giữ giá và diện tích
+ * dưới dạng chuỗi thập phân như payload khi ghi tin.
  */
-export interface ServerListingResponse extends Omit<CreateListingPayload, "giaGoc" | "dienTichM2" | "viDo" | "kinhDo"> {
+export interface ServerListingResponse extends Omit<CreateListingPayload, "viDo" | "kinhDo"> {
   id: string;
-  giaGoc: string | number;
-  dienTichM2: string | number;
   viDo: string | number;
   kinhDo: string | number;
   trangThai: string;

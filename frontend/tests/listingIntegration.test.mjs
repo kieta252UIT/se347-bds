@@ -58,21 +58,26 @@ test("Kết nối API tin đăng, gợi ý và phiếu khóa", async (t) => {
     const cases = [
       ["ban", "vnd_tong", "1456000000", "1.456.000.000 VNĐ"],
       ["ban", "vnd_m2", "50000000", "50.000.000 VNĐ/m²"],
+      ["ban", "vnd_m2", "9007199254740993.01", "9.007.199.254.740.993,01 VNĐ/m²", "80"],
       ["cho_thue", "vnd_ngay", "500000", "500.000 VNĐ/ngày"],
       ["cho_thue", "vnd_thang", "8000000", "8.000.000 VNĐ/tháng"],
       ["cho_thue", "vnd_nam", "96000000", "96.000.000 VNĐ/năm"],
       ["cho_thue", "vnd_m2_ngay", "1234.50", "1.234,5 VNĐ/m²/ngày"],
       ["cho_thue", "vnd_m2_thang", "100000", "100.000 VNĐ/m²/tháng"],
     ];
-    for (const [loaiGiaoDich, donViGia, giaGoc, label] of cases) {
+    for (const [loaiGiaoDich, donViGia, giaGoc, label, dienTichM2 = "80.000000000000001"] of cases) {
       assert.ok(priceUnits[loaiGiaoDich].includes(donViGia));
       assert.ok(!priceUnits[loaiGiaoDich === "ban" ? "cho_thue" : "ban"].includes(donViGia));
-      const original = { id, loaiGiaoDich, donViGia, giaGoc, dienTichM2: "80.00", tieuDe: "Tin cũ",
+      const original = { id, loaiGiaoDich, donViGia, giaGoc, dienTichM2, tieuDe: "Tin cũ",
         trangThai: loaiGiaoDich === "ban" ? "da_duyet" : "bi_tu_choi", phienBanCapNhat: 3 };
-      respond(200, [original]);
+      // Cho Axios giải mã JSON như khi nhận phản hồi HTTP.
+      respond(200, JSON.stringify([original]));
       const [card] = await listingService.fetchMyListings();
       assert.equal(card.price, label);
+      assert.equal(card.area, dienTichM2);
       const raw = card.rawPayload;
+      assert.equal(raw.giaGoc, giaGoc);
+      assert.equal(raw.dienTichM2, dienTichM2);
       respond(200, { phienBanCapNhat: 4 });
       await createListingUpdater()("user", id, card.phienBanCapNhat, {
         ...raw, tieuDe: "Tin mới", giaGoc: priceInVnd(raw.giaGoc, "vnd"),
@@ -81,7 +86,7 @@ test("Kết nối API tin đăng, gợi ý và phiếu khóa", async (t) => {
       for (const field of ["giaGoc", "donViGia", "dienTichM2", "loaiGiaoDich"]) {
         assert.equal(sent[field], original[field]);
       }
-      respond(200, { id, ...sent, trangThai: "cho_kiem_duyet", phienBanCapNhat: 4 });
+      respond(200, JSON.stringify({ id, ...sent, trangThai: "cho_kiem_duyet", phienBanCapNhat: 4 }));
       const detail = await listingService.getMyListing(id);
       assert.equal(detail.trangThai, "cho_kiem_duyet");
       assert.equal(detail.giaGoc, giaGoc);
@@ -90,7 +95,6 @@ test("Kết nối API tin đăng, gợi ý và phiếu khóa", async (t) => {
     }
     assert.equal(priceInVnd("1.456", "billion"), "1456000000");
     assert.equal(priceInVnd("0.00000125", "million"), "1.25");
-    assert.equal(priceInVnd("9007199254740993.01", "vnd"), "9007199254740993.01");
     for (const invalid of ["0.0", "-1", "1e6", ""]) assert.equal(priceInVnd(invalid, "vnd"), null);
   });
 

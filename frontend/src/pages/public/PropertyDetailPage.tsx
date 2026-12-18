@@ -34,8 +34,6 @@ function ownerDetail(item: ServerListingResponse) {
     lyDo: item.lyDoTuChoi || item.lyDoNgungHienThi,
     noiDung: {
       ...item,
-      giaGoc: String(item.giaGoc),
-      dienTichM2: String(item.dienTichM2),
       giaQuyDoiHienThi: null,
       anh: item.anhIds.map((id, index) => ({
         id,

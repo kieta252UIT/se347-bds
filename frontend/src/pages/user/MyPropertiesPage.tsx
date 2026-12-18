@@ -704,9 +704,6 @@ export function MyPropertiesPage() {
                       initialData: {
                         id: item.id,
                         title: item.title,
-                        price: item.price,
-                        priceVnd: item.priceVnd,
-                        area: item.area,
                         wardId: item.wardId,
                         city: item.city,
                         ward: item.ward,

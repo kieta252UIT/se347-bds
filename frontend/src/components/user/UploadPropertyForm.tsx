@@ -588,9 +588,6 @@ export interface UploadPropertyInitialData {
   id?: number | string;
   title?: string;
   description?: string;
-  price?: string;
-  priceVnd?: number;
-  area?: number;
   wardId?: number;
   city?: string;
   ward?: string;
@@ -678,9 +675,7 @@ export function UploadPropertyForm({
     return "";
   });
 
-  const [area, setArea] = useState(
-    initialData?.rawPayload?.dienTichM2 ?? String(initialData?.area ?? "")
-  );
+  const [area, setArea] = useState(initialData?.rawPayload?.dienTichM2 ?? "");
 
   const [selectedCity, setSelectedCity] = useState<string>(initialProvince);
   const [selectedWard, setSelectedWard] = useState<string>(initialWardName);
@@ -921,7 +916,7 @@ export function UploadPropertyForm({
       toast.error("Vui lòng nhập giá bất động sản hợp lệ lớn hơn 0.", "Giá không hợp lệ");
       return;
     }
-    if (!/^\d+(?:\.\d+)?$/.test(area) || Number(area) <= 0) {
+    if (!/^\d+(?:\.\d+)?$/.test(area) || !/[1-9]/.test(area)) {
       toast.error("Vui lòng nhập diện tích hợp lệ lớn hơn 0 (m²).", "Diện tích không hợp lệ");
       return;
     }
@@ -1330,11 +1325,10 @@ export function UploadPropertyForm({
                 <div className="upload-price-control">
                   <input
                     id="price"
-                    type="number"
-                    min="0"
-                    step="any"
+                    type="text"
+                    inputMode="decimal"
                     value={price}
-                    onChange={(e) => setPrice(e.target.value)}
+                    onChange={(e) => setPrice(e.target.value.replace(",", "."))}
                     placeholder="Nhập giá"
                   />
                   <CustomSelect
@@ -1358,11 +1352,10 @@ export function UploadPropertyForm({
                 </label>
                 <input
                   id="area"
-                  type="number"
-                  min="1"
-                  step="any"
+                  type="text"
+                  inputMode="decimal"
                   value={area}
-                  onChange={(e) => setArea(e.target.value)}
+                  onChange={(e) => setArea(e.target.value.replace(",", "."))}
                   placeholder="Ví dụ: 70"
                 />
               </div>

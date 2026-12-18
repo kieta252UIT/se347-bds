@@ -2,7 +2,6 @@ package com.realestates.backend.listing;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -151,6 +150,7 @@ class QuanLyTinApiTests {
     @CsvSource({
             "ban,vnd_tong,1456000000",
             "ban,vnd_m2,50000000",
+            "ban,vnd_m2,9007199254740993.01",
             "cho_thue,vnd_ngay,500000",
             "cho_thue,vnd_thang,8000000",
             "cho_thue,vnd_nam,96000000",
@@ -173,20 +173,30 @@ class QuanLyTinApiTests {
         UUID phienBanId = UUID.fromString(JsonPath.read(body, "$.phienBanHienTaiId"));
         tinDangRepository.datTrangThaiTinChoTest(tinId, "da_duyet", phienBanId);
 
+        String danhSach = mockMvc.perform(yeuCauDocTinCuaToi(session, ""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].giaGoc").isString())
+                .andExpect(jsonPath("$[0].giaGoc").value(gia))
+                .andExpect(jsonPath("$[0].dienTichM2").isString())
+                .andExpect(jsonPath("$[0].dienTichM2").value("80"))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        payload.put("giaGoc", JsonPath.read(danhSach, "$[0].giaGoc"));
+        payload.put("dienTichM2", JsonPath.read(danhSach, "$[0].dienTichM2"));
         payload.put("tieuDe", "Căn hộ 2 phòng ngủ có ban công");
         payload.put("phienBanDaXemId", phienBanId.toString());
         mockMvc.perform(yeuCauSua(session, tinId, "sua-1", "\"0\"", payload))
                 .andExpect(status().isOk());
-        mockMvc.perform(get("/api/me/listings/{id}", tinId)
-                        .cookie(new Cookie(cookieConfig.getSessionCookieName(), session)))
+        mockMvc.perform(yeuCauDocTinCuaToi(session, "/" + tinId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.trangThai").value("cho_kiem_duyet"))
                 .andExpect(jsonPath("$.soPhienBan").value(2))
                 .andExpect(jsonPath("$.tieuDe").value(payload.get("tieuDe")))
                 .andExpect(jsonPath("$.loaiGiaoDich").value(giaoDich))
-                .andExpect(jsonPath("$.giaGoc").value(Double.parseDouble(gia)))
+                .andExpect(jsonPath("$.giaGoc").isString())
+                .andExpect(jsonPath("$.giaGoc").value(gia))
                 .andExpect(jsonPath("$.donViGia").value(donVi))
-                .andExpect(jsonPath("$.dienTichM2").value(80));
+                .andExpect(jsonPath("$.dienTichM2").isString())
+                .andExpect(jsonPath("$.dienTichM2").value("80"));
     }
 
     @Test
