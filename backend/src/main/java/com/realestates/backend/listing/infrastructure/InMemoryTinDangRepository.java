@@ -1,11 +1,17 @@
 package com.realestates.backend.listing.infrastructure;
 
+import com.realestates.backend.auth.domain.TaiKhoan;
+import com.realestates.backend.auth.domain.TaiKhoanRepository;
+import com.realestates.backend.auth.domain.TrangThaiTaiKhoan;
 import com.realestates.backend.listing.domain.HanMucThangHelper;
 import com.realestates.backend.listing.domain.NoiDungTinDauVao;
 import com.realestates.backend.listing.domain.QuyTacQuanLyTin;
 import com.realestates.backend.listing.domain.TinDangRepository;
 import com.realestates.backend.listing.dto.TinGhiKetQua;
+import com.realestates.backend.wallet.domain.GoiDayTin;
+import com.realestates.backend.wallet.infrastructure.InMemoryGoiDayTinRepository;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -16,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BiConsumer;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
 
@@ -32,6 +39,14 @@ public class InMemoryTinDangRepository implements TinDangRepository {
             UUID phienBanDaDuyetId,
             long phienBanCapNhat
     ) {
+        /** BR-01: tin chờ duyệt lại vẫn có thể giữ mã phiên bản đã duyệt cũ. */
+        public Optional<TaiKhoan> chuTinCongKhai(TaiKhoanRepository taiKhoanRepository) {
+            if (!TRANG_THAI_DA_DUYET.equals(trangThai) || phienBanDaDuyetId == null || taiKhoanRepository == null) {
+                return Optional.empty();
+            }
+            return taiKhoanRepository.findById(chuId)
+                    .filter(chu -> chu.getTrangThai() == TrangThaiTaiKhoan.HOAT_DONG);
+        }
     }
 
     public record PhienBanLuuTru(
@@ -66,8 +81,19 @@ public class InMemoryTinDangRepository implements TinDangRepository {
     private final ConcurrentMap<UUID, String> lyDoNgungHienThiTheoTinId = new ConcurrentHashMap<>();
     private final List<BiConsumer<UUID, Instant>> xuLyKhiXoaTin = new CopyOnWriteArrayList<>();
 
+    private final InMemoryGoiDayTinRepository goiDayTinRepository;
+
     public InMemoryTinDangRepository(InMemoryAnhTinRepository anhTinRepository) {
+        this(anhTinRepository, null);
+    }
+
+    @Autowired
+    public InMemoryTinDangRepository(
+            InMemoryAnhTinRepository anhTinRepository,
+            InMemoryGoiDayTinRepository goiDayTinRepository
+    ) {
         this.anhTinRepository = Objects.requireNonNull(anhTinRepository, "anhTinRepository không được null");
+        this.goiDayTinRepository = goiDayTinRepository;
     }
 
     public void dangKyXuLyKhiXoaTin(BiConsumer<UUID, Instant> listener) {
@@ -251,6 +277,8 @@ public class InMemoryTinDangRepository implements TinDangRepository {
                 tin.phienBanDaDuyetId(),
                 phienBanCapNhatMoi
         ));
+        lyDoNgungHienThiTheoTinId.remove(duLieu.tinId());
+        tamDungGoiNeuConHieuLuc(duLieu.tinId(), duLieu.nguoiSuaId(), duLieu.thoiDiem());
 
         TinGhiKetQua ketQua = new TinGhiKetQua(duLieu.tinId(), phienBanMoiId, TRANG_THAI_CHO_KIEM_DUYET, phienBanCapNhatMoi);
         yeuCauGhiTheoKhoa.put(khoaYeuCau, new KetQuaYeuCauGhi(duLieu.duLieuBam(), ketQua));
@@ -351,6 +379,125 @@ public class InMemoryTinDangRepository implements TinDangRepository {
                 phienBanDaDuyetId,
                 tin.phienBanCapNhat()
         ));
+        PhienBanLuuTru pb = phienBanTheoId.get(tin.phienBanHienTaiId());
+        if (pb != null && TRANG_THAI_DA_DUYET.equals(trangThai)) {
+            phienBanTheoId.put(pb.id(), new PhienBanLuuTru(
+                    pb.id(), pb.tinId(), pb.soPhienBan(), pb.noiDung(), pb.anhIds(),
+                    pb.ketQuaSoBo(), TRANG_THAI_DA_DUYET, pb.taoLuc()
+            ));
+        }
+        anhTinRepository.capNhatTrangThaiTinChoAnh(tin.phienBanHienTaiId(), trangThai, phienBanDaDuyetId);
+    }
+
+    public synchronized Optional<KetQuaYeuCauGhi> timYeuCauQuyetDinh(UUID nguoiDuyetId, String maYDinh) {
+        return timYeuCauGhi(nguoiDuyetId, "quyet_dinh", maYDinh);
+    }
+
+    public synchronized TinGhiKetQua capNhatQuyetDinhKiemDuyet(
+            UUID tinId,
+            UUID phienBanDaXemId,
+            long phienBanCapNhatDaXem,
+            UUID nguoiDuyetId,
+            boolean pheDuyet,
+            String lyDoTuChoi,
+            Instant thoiDiem,
+            String maYDinh,
+            String duLieuBam
+    ) {
+        String khoaReplay = khoaYeuCau(nguoiDuyetId, "quyet_dinh", maYDinh);
+        KetQuaYeuCauGhi daLuu = yeuCauGhiTheoKhoa.get(khoaReplay);
+        if (daLuu != null) {
+            if (!daLuu.duLieuBam().equals(duLieuBam)) {
+                throw new LoiNghiepVuQuanLyTinException(
+                        LoaiLoiQuanLyTin.XUNG_DOT_MA_Y_DINH,
+                        "Mã Idempotency-Key đã được sử dụng cho một nội dung yêu cầu khác."
+                );
+            }
+            return daLuu.ketQua();
+        }
+        TinLuuTru tin = tinTheoId.get(tinId);
+        if (tin == null) {
+            throw new LoiNghiepVuQuanLyTinException(LoaiLoiQuanLyTin.TIN_KHONG_TON_TAI, "Không tìm thấy tin.");
+        }
+        if (!TRANG_THAI_CHO_KIEM_DUYET.equals(tin.trangThai())) {
+            throw new LoiNghiepVuQuanLyTinException(
+                    LoaiLoiQuanLyTin.TRANG_THAI_KHONG_HOP_LE,
+                    "Tin không ở trạng thái chờ kiểm duyệt."
+            );
+        }
+        if (tin.phienBanCapNhat() != phienBanCapNhatDaXem || !tin.phienBanHienTaiId().equals(phienBanDaXemId)) {
+            throw new LoiNghiepVuQuanLyTinException(
+                    LoaiLoiQuanLyTin.PHIEN_BAN_CU,
+                    "Tin đã thay đổi. Hãy tải lại trước khi thao tác."
+            );
+        }
+        String trangThaiMoi = pheDuyet ? TRANG_THAI_DA_DUYET : TRANG_THAI_BI_TU_CHOI;
+        UUID phienBanDaDuyetMoi = pheDuyet ? tin.phienBanHienTaiId() : tin.phienBanDaDuyetId();
+        long phienBanCapNhatMoi = tin.phienBanCapNhat() + 1;
+        Instant ngayDangMoi = pheDuyet && tin.phienBanDaDuyetId() == null ? thoiDiem : tin.ngayDang();
+        tinTheoId.put(tinId, new TinLuuTru(
+                tin.id(),
+                tin.chuId(),
+                trangThaiMoi,
+                ngayDangMoi,
+                tin.phienBanHienTaiId(),
+                phienBanDaDuyetMoi,
+                phienBanCapNhatMoi
+        ));
+        PhienBanLuuTru pb = phienBanTheoId.get(tin.phienBanHienTaiId());
+        if (pb != null) {
+            phienBanTheoId.put(pb.id(), new PhienBanLuuTru(
+                    pb.id(), pb.tinId(), pb.soPhienBan(), pb.noiDung(), pb.anhIds(),
+                    pb.ketQuaSoBo(), trangThaiMoi, pb.taoLuc()
+            ));
+        }
+        if (!pheDuyet && lyDoTuChoi != null) {
+            lyDoNgungHienThiTheoTinId.put(tinId, lyDoTuChoi);
+        } else if (pheDuyet) {
+            lyDoNgungHienThiTheoTinId.remove(tinId);
+            chayTiepGoiTamDung(tinId, nguoiDuyetId, thoiDiem);
+        }
+        anhTinRepository.capNhatTrangThaiTinChoAnh(tin.phienBanHienTaiId(), trangThaiMoi, phienBanDaDuyetMoi);
+        TinGhiKetQua ketQua = new TinGhiKetQua(tin.id(), tin.phienBanHienTaiId(), trangThaiMoi, phienBanCapNhatMoi);
+        yeuCauGhiTheoKhoa.put(khoaReplay, new KetQuaYeuCauGhi(duLieuBam, ketQua));
+        return ketQua;
+    }
+
+    /** AC-05.2: tin chờ duyệt lại thì gói dừng tính giờ, giữ nguyên thời lượng còn lại. */
+    private void tamDungGoiNeuConHieuLuc(UUID tinId, UUID nguoiThucHienId, Instant thoiDiem) {
+        if (goiDayTinRepository == null) {
+            return;
+        }
+        goiDayTinRepository.findGoiChuaKetThuc(tinId)
+                .filter(goi -> "dang_hoat_dong".equals(goi.trangThai())
+                        && goi.hetHanLuc() != null
+                        && goi.hetHanLuc().isAfter(thoiDiem))
+                .ifPresent(goi -> {
+                    Duration conLai = Duration.between(thoiDiem, goi.hetHanLuc());
+                    goiDayTinRepository.save(new GoiDayTin(goi.id(), tinId, "tam_dung_cho_duyet", conLai, null));
+                    goiDayTinRepository.ghiSuKienGoi(
+                            goi.id(), nguoiThucHienId, "tam_dung", conLai, conLai, thoiDiem);
+                });
+    }
+
+    private void chayTiepGoiTamDung(UUID tinId, UUID nguoiThucHienId, Instant thoiDiem) {
+        if (goiDayTinRepository == null) {
+            return;
+        }
+        goiDayTinRepository.findGoiChuaKetThuc(tinId)
+                .filter(goi -> "tam_dung_cho_duyet".equals(goi.trangThai())
+                        && goi.thoiLuongConLai().compareTo(Duration.ZERO) > 0)
+                .ifPresent(goi -> {
+                    Duration conLai = goi.thoiLuongConLai();
+                    goiDayTinRepository.save(new GoiDayTin(
+                            goi.id(), tinId, "dang_hoat_dong", Duration.ZERO, thoiDiem.plus(conLai)));
+                    goiDayTinRepository.ghiSuKienGoi(
+                            goi.id(), nguoiThucHienId, "chay_tiep", conLai, conLai, thoiDiem);
+                });
+    }
+
+    public synchronized String docLyDoNgungHienThi(UUID tinId) {
+        return lyDoNgungHienThiTheoTinId.get(tinId);
     }
 
     private TinLuuTru docTinHoacBaoLoi(UUID tinId) {
@@ -451,6 +598,7 @@ public class InMemoryTinDangRepository implements TinDangRepository {
             kinhDo = new BigDecimal(pb.noiDung().kinhDo());
         } catch (NumberFormatException | NullPointerException ignored) {
         }
+        String lyDo = lyDoNgungHienThiTheoTinId.get(tin.id());
         return new DuLieuTinCuaToi(
                 tin.id(),
                 tin.phienBanHienTaiId(),
@@ -470,9 +618,9 @@ public class InMemoryTinDangRepository implements TinDangRepository {
                 viDo,
                 kinhDo,
                 pb.ketQuaKiemDuyet(),
-                null,
+                TRANG_THAI_BI_TU_CHOI.equals(tin.trangThai()) ? lyDo : null,
                 pb.anhIds(),
-                lyDoNgungHienThiTheoTinId.get(tin.id())
+                "bi_go_vi_pham".equals(tin.trangThai()) ? lyDo : null
         );
     }
 
