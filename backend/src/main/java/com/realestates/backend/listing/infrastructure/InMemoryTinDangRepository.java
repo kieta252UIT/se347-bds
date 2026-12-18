@@ -351,6 +351,91 @@ public class InMemoryTinDangRepository implements TinDangRepository {
                 phienBanDaDuyetId,
                 tin.phienBanCapNhat()
         ));
+        PhienBanLuuTru pb = phienBanTheoId.get(tin.phienBanHienTaiId());
+        if (pb != null && TRANG_THAI_DA_DUYET.equals(trangThai)) {
+            phienBanTheoId.put(pb.id(), new PhienBanLuuTru(
+                    pb.id(), pb.tinId(), pb.soPhienBan(), pb.noiDung(), pb.anhIds(),
+                    pb.ketQuaSoBo(), TRANG_THAI_DA_DUYET, pb.taoLuc()
+            ));
+        }
+        anhTinRepository.capNhatTrangThaiTinChoAnh(tin.phienBanHienTaiId(), trangThai, phienBanDaDuyetId);
+    }
+
+    public synchronized Optional<KetQuaYeuCauGhi> timYeuCauQuyetDinh(UUID nguoiDuyetId, String maYDinh) {
+        return timYeuCauGhi(nguoiDuyetId, "quyet_dinh", maYDinh);
+    }
+
+    public synchronized TinGhiKetQua capNhatQuyetDinhKiemDuyet(
+            UUID tinId,
+            UUID phienBanDaXemId,
+            long phienBanCapNhatDaXem,
+            UUID nguoiDuyetId,
+            boolean pheDuyet,
+            String lyDoTuChoi,
+            Instant thoiDiem,
+            String maYDinh,
+            String duLieuBam
+    ) {
+        String khoaReplay = khoaYeuCau(nguoiDuyetId, "quyet_dinh", maYDinh);
+        KetQuaYeuCauGhi daLuu = yeuCauGhiTheoKhoa.get(khoaReplay);
+        if (daLuu != null) {
+            if (!daLuu.duLieuBam().equals(duLieuBam)) {
+                throw new LoiNghiepVuQuanLyTinException(
+                        LoaiLoiQuanLyTin.XUNG_DOT_MA_Y_DINH,
+                        "Mã Idempotency-Key đã được sử dụng cho một nội dung yêu cầu khác."
+                );
+            }
+            return daLuu.ketQua();
+        }
+        TinLuuTru tin = tinTheoId.get(tinId);
+        if (tin == null) {
+            throw new LoiNghiepVuQuanLyTinException(LoaiLoiQuanLyTin.TIN_KHONG_TON_TAI, "Không tìm thấy tin.");
+        }
+        if (!TRANG_THAI_CHO_KIEM_DUYET.equals(tin.trangThai())) {
+            throw new LoiNghiepVuQuanLyTinException(
+                    LoaiLoiQuanLyTin.TRANG_THAI_KHONG_HOP_LE,
+                    "Tin không ở trạng thái chờ kiểm duyệt."
+            );
+        }
+        if (tin.phienBanCapNhat() != phienBanCapNhatDaXem || !tin.phienBanHienTaiId().equals(phienBanDaXemId)) {
+            throw new LoiNghiepVuQuanLyTinException(
+                    LoaiLoiQuanLyTin.PHIEN_BAN_CU,
+                    "Tin đã thay đổi. Hãy tải lại trước khi thao tác."
+            );
+        }
+        String trangThaiMoi = pheDuyet ? TRANG_THAI_DA_DUYET : TRANG_THAI_BI_TU_CHOI;
+        UUID phienBanDaDuyetMoi = pheDuyet ? tin.phienBanHienTaiId() : tin.phienBanDaDuyetId();
+        long phienBanCapNhatMoi = tin.phienBanCapNhat() + 1;
+        Instant ngayDangMoi = pheDuyet && tin.phienBanDaDuyetId() == null ? thoiDiem : tin.ngayDang();
+        tinTheoId.put(tinId, new TinLuuTru(
+                tin.id(),
+                tin.chuId(),
+                trangThaiMoi,
+                ngayDangMoi,
+                tin.phienBanHienTaiId(),
+                phienBanDaDuyetMoi,
+                phienBanCapNhatMoi
+        ));
+        PhienBanLuuTru pb = phienBanTheoId.get(tin.phienBanHienTaiId());
+        if (pb != null) {
+            phienBanTheoId.put(pb.id(), new PhienBanLuuTru(
+                    pb.id(), pb.tinId(), pb.soPhienBan(), pb.noiDung(), pb.anhIds(),
+                    pb.ketQuaSoBo(), trangThaiMoi, pb.taoLuc()
+            ));
+        }
+        if (!pheDuyet && lyDoTuChoi != null) {
+            lyDoNgungHienThiTheoTinId.put(tinId, lyDoTuChoi);
+        } else if (pheDuyet) {
+            lyDoNgungHienThiTheoTinId.remove(tinId);
+        }
+        anhTinRepository.capNhatTrangThaiTinChoAnh(tin.phienBanHienTaiId(), trangThaiMoi, phienBanDaDuyetMoi);
+        TinGhiKetQua ketQua = new TinGhiKetQua(tin.id(), tin.phienBanHienTaiId(), trangThaiMoi, phienBanCapNhatMoi);
+        yeuCauGhiTheoKhoa.put(khoaReplay, new KetQuaYeuCauGhi(duLieuBam, ketQua));
+        return ketQua;
+    }
+
+    public synchronized String docLyDoNgungHienThi(UUID tinId) {
+        return lyDoNgungHienThiTheoTinId.get(tinId);
     }
 
     private TinLuuTru docTinHoacBaoLoi(UUID tinId) {

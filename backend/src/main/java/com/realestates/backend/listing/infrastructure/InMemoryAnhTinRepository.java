@@ -229,4 +229,34 @@ public class InMemoryAnhTinRepository implements AnhTinRepository {
             anhTheoId.put(idSauKhiGan, new BanGhiAnh(daGan, cu.taoLuc(), i + 1));
         }
     }
+
+    public synchronized void capNhatTrangThaiTinChoAnh(
+            UUID phienBanId,
+            String trangThaiTinMoi,
+            UUID phienBanDaDuyetIdMoi
+    ) {
+        if (phienBanId == null) {
+            return;
+        }
+        for (UUID anhId : List.copyOf(anhTheoId.keySet())) {
+            BanGhiAnh banGhi = anhTheoId.get(anhId);
+            if (banGhi != null && phienBanId.equals(banGhi.truyCap().phienBanTinId())) {
+                AnhTinTruyCap a = banGhi.truyCap();
+                AnhTinTruyCap capNhat = new AnhTinTruyCap(
+                        a.anhId(),
+                        a.chuAnhId(),
+                        a.trangThaiAnh(),
+                        a.khoaTepGoc(),
+                        a.khoaAnhHienThi(),
+                        a.mimeType(),
+                        a.phienBanTinId(),
+                        trangThaiTinMoi,
+                        a.phienBanHienTaiId(),
+                        phienBanDaDuyetIdMoi,
+                        a.chuTinHoatDong()
+                );
+                anhTheoId.put(anhId, new BanGhiAnh(capNhat, banGhi.taoLuc(), banGhi.thuTu()));
+            }
+        }
+    }
 }
