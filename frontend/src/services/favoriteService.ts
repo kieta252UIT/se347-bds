@@ -65,3 +65,26 @@ export const favoriteService = {
     await api.delete(`/me/favorites/${encodeURIComponent(listingId)}`);
   },
 };
+
+// Mỗi phiên tìm kiếm dùng chung một tập ID cho cả ba nhóm thẻ.
+export function createFavoriteWriter(onPending: (ids: Set<string>) => void) {
+  const pending = new Set<string>();
+  return async (id: string, save: boolean): Promise<boolean | undefined> => {
+    if (pending.has(id)) return;
+    pending.add(id);
+    onPending(new Set(pending));
+    try {
+      if (save) await favoriteService.addFavorite(id);
+      else await favoriteService.removeFavorite(id);
+      return save;
+    } catch {
+      // Máy chủ có thể đã ghi dù mất phản hồi. Chỉ đồng bộ tin này vì
+      // các tin khác có thể vẫn đang được lưu hoặc bỏ lưu song song.
+      const ids = await favoriteService.getAllFavoriteIds();
+      return ids.includes(id);
+    } finally {
+      pending.delete(id);
+      onPending(new Set(pending));
+    }
+  };
+}

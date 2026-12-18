@@ -8,7 +8,7 @@ import {
   searchService,
 } from "@/services/searchService";
 import { recommendationService } from "@/services/recommendationService";
-import { favoriteService } from "@/services/favoriteService";
+import { createFavoriteWriter, favoriteService } from "@/services/favoriteService";
 import type {
   CheDoGia,
   SapXepTimKiem,
@@ -388,6 +388,8 @@ export function SearchPage() {
   const [sortOrder, setSortOrder] = useState<SapXepTimKiem>("mac_dinh");
   const [sortOpen, setSortOpen] = useState(false);
   const [favorites, setFavorites] = useState<string[]>([]);
+  const [pendingFavorites, setPendingFavorites] = useState<Set<string>>(new Set());
+  const favoriteWriter = useRef<ReturnType<typeof createFavoriteWriter> | null>(null);
   const [suggestions, setSuggestions] = useState<PropertyItem[]>([]);
   const [suggestionsFailed, setSuggestionsFailed] = useState(false);
   const [retrySuggestions, setRetrySuggestions] = useState(0);
@@ -420,12 +422,16 @@ export function SearchPage() {
   // Đồng bộ đầy đủ danh sách yêu thích (kể cả ngoài 50 mục đầu - M14) từ GET /api/me/favorites khi đã đăng nhập
   useEffect(() => {
     setFavorites([]);
+    setPendingFavorites(new Set());
     setLoiYeuThich(false);
     if (!isAuthenticated) {
       setDangTaiYeuThich(false);
       return;
     }
     let active = true;
+    favoriteWriter.current = createFavoriteWriter((ids) => {
+      if (active) setPendingFavorites(ids);
+    });
     setDangTaiYeuThich(true);
     favoriteService
       .getAllFavoriteIds()
@@ -441,6 +447,7 @@ export function SearchPage() {
       });
     return () => {
       active = false;
+      favoriteWriter.current = null;
     };
   }, [isAuthenticated, user?.id, luotTaiYeuThich]);
 
@@ -808,23 +815,25 @@ export function SearchPage() {
     setActiveFilter(null);
   };
 
+  const favoriteDisabled = (id: string | number) =>
+    checkingSession || dangTaiYeuThich || loiYeuThich || pendingFavorites.has(String(id));
+
   const toggleFavorite = async (listingId: string | number) => {
     const id = String(listingId);
     if (!isAuthenticated) {
       navigate("/dang-nhap", { state: { from: { pathname: "/tim-kiem" } } });
       return;
     }
-    const exists = favorites.includes(id);
-    setFavorites((current) =>
-      exists ? current.filter((item) => item !== id) : [...current, id]
-    );
+    const write = favoriteWriter.current;
+    if (!write || favoriteDisabled(id)) return;
     try {
-      if (exists) await favoriteService.removeFavorite(id);
-      else await favoriteService.addFavorite(id);
-    } catch {
+      const saved = await write(id, !favorites.includes(id));
+      if (write !== favoriteWriter.current || saved === undefined) return;
       setFavorites((current) =>
-        exists ? [...current, id] : current.filter((item) => item !== id)
+        saved ? [...new Set([...current, id])] : current.filter((item) => item !== id)
       );
+    } catch {
+      if (write === favoriteWriter.current) setLoiYeuThich(true);
     }
   };
 
@@ -1187,7 +1196,7 @@ export function SearchPage() {
           {loiYeuThich && (
             <div className="sp-error-banner" role="alert">
               <span>Chưa đọc được danh sách tin đã lưu.</span>
-              <button type="button" onClick={() => setLuotTaiYeuThich((luot) => luot + 1)}>Thử lại</button>
+              <button type="button" disabled={pendingFavorites.size > 0} onClick={() => setLuotTaiYeuThich((luot) => luot + 1)}>Thử lại</button>
             </div>
           )}
 
@@ -1262,7 +1271,7 @@ export function SearchPage() {
                     tag="Được tài trợ"
                     isFavorite={favorites.includes(String(property.id))}
                     onToggleFavorite={toggleFavorite}
-                    favoriteDisabled={checkingSession || dangTaiYeuThich || loiYeuThich}
+                    favoriteDisabled={favoriteDisabled(property.id)}
                   />
                 ))}
               </div>
@@ -1399,7 +1408,7 @@ export function SearchPage() {
                   property={property}
                   isFavorite={favorites.includes(String(property.id))}
                   onToggleFavorite={toggleFavorite}
-                  favoriteDisabled={checkingSession || dangTaiYeuThich || loiYeuThich}
+                  favoriteDisabled={favoriteDisabled(property.id)}
                 />
               ))}
             </div>
@@ -1481,7 +1490,7 @@ export function SearchPage() {
                 tag="Gợi ý cho bạn"
                 isFavorite={favorites.includes(String(property.id))}
                 onToggleFavorite={toggleFavorite}
-                favoriteDisabled={checkingSession || dangTaiYeuThich || loiYeuThich}
+                favoriteDisabled={favoriteDisabled(property.id)}
               />
             ))}
           </div>

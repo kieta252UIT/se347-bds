@@ -1,4 +1,5 @@
 import api from "@/services/api";
+import { formatGiaGocVaDonVi } from "@/utils/priceFormatter";
 import { resolveLocation } from "@/utils/locationResolver";
 import type {
   CreateListingPayload,
@@ -20,6 +21,25 @@ function generateIdempotencyKey(): string {
   return typeof crypto !== "undefined" && crypto.randomUUID
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random().toString(36).substring(2, 11)}`;
+}
+
+// Mỗi biểu mẫu giữ riêng lần sửa chưa xác nhận. Cùng nội dung và phiên bản
+// phải dùng lại khóa cũ để backend có thể trả kết quả đã ghi trước khi kiểm tra ETag.
+export function createListingUpdater() {
+  let pending: { signature: string; key: string } | undefined;
+  return async (accountId: string, id: string | number, ifMatch: number, payload: UpdateListingPayload) => {
+    const signature = JSON.stringify([accountId, id, ifMatch, payload]);
+    if (pending?.signature !== signature) {
+      pending = { signature, key: generateIdempotencyKey() };
+    }
+    const intent = pending;
+    const result = await listingService.updateListing(id, payload, {
+      ifMatch,
+      idempotencyKey: intent.key,
+    });
+    if (pending === intent) pending = undefined;
+    return result;
+  };
 }
 
 /**
@@ -168,25 +188,6 @@ export const listingService = {
       else if (item.trangThai === "da_ban") status = "sold";
       else status = "pending";
 
-      const rawGia = parseFloat(String(item.giaGoc ?? "0")) || 0;
-      let priceFormatted = `${rawGia.toLocaleString("vi-VN")} VNĐ`;
-      if (item.loaiGiaoDich === "ban") {
-        if (rawGia >= 1_000_000_000) {
-          priceFormatted = `${(rawGia / 1_000_000_000).toFixed(1).replace(/\.0$/, "")} tỷ`;
-        } else if (rawGia >= 1_000_000) {
-          priceFormatted = `${(rawGia / 1_000_000).toFixed(1).replace(/\.0$/, "")} triệu`;
-        }
-      } else {
-        const donVi = item.donViGia === "vnd_nam" ? "/năm" : "/tháng";
-        if (rawGia >= 1_000_000_000) {
-          priceFormatted = `${(rawGia / 1_000_000_000).toFixed(1).replace(/\.0$/, "")} tỷ${donVi}`;
-        } else if (rawGia >= 1_000_000) {
-          priceFormatted = `${(rawGia / 1_000_000).toFixed(1).replace(/\.0$/, "")} triệu${donVi}`;
-        } else {
-          priceFormatted = `${rawGia.toLocaleString("vi-VN")} VNĐ${donVi}`;
-        }
-      }
-
       const photoCount = item.anhIds?.length || (item.anhDaiDienUrl ? 1 : 0);
       const imageUrl =
         item.anhDaiDienUrl ||
@@ -201,8 +202,8 @@ export const listingService = {
       return {
         id: String(item.id),
         title: item.tieuDe || "Tin đăng bất động sản",
-        price: priceFormatted,
-        priceVnd: rawGia,
+        price: formatGiaGocVaDonVi(String(item.giaGoc), item.donViGia),
+        priceVnd: Number(item.giaGoc),
         area: parseFloat(String(item.dienTichM2 ?? "0")) || 0,
         address: item.diaChi || item.khuVuc || "",
         wardId: loc.wardId,

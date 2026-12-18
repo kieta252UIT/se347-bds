@@ -3,8 +3,12 @@ import "leaflet/dist/leaflet.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import locations from "@/data/locations.json";
 import { resolveLocation } from "@/utils/locationResolver";
+import { useAuth } from "@/hooks/useAuth";
+import { formatDonViGiaLabel, formatGiaGocVaDonVi } from "@/utils/priceFormatter";
+import { priceInVnd, priceUnits, type PriceScale } from "@/utils/listingPrice";
 import { toast } from "@/stores/useToastStore";
 import {
+  createListingUpdater,
   listingService,
   mapPropertyTypeToApi,
   mapApiToPropertyType,
@@ -14,6 +18,7 @@ import type {
   CreateListingPayload,
   ListingFormImageItem,
   DonViGiaApi,
+  LoaiGiaoDichApi,
   UpdateListingPayload,
 } from "@/types/listing";
 import "@/pages/user/upload-property.css";
@@ -88,11 +93,6 @@ export interface SelectOption {
   label: string;
 }
 
-const RENT_PERIOD_OPTIONS: SelectOption[] = [
-  { value: "month", label: "Theo tháng" },
-  { value: "year", label: "Theo năm" },
-];
-
 const PROPERTY_TYPE_OPTIONS: SelectOption[] = [
   { value: "Căn hộ chung cư", label: "Căn hộ chung cư" },
   { value: "Nhà riêng", label: "Nhà riêng" },
@@ -101,15 +101,10 @@ const PROPERTY_TYPE_OPTIONS: SelectOption[] = [
   { value: "Khác", label: "Khác" },
 ];
 
-const SALE_PRICE_UNIT_OPTIONS: SelectOption[] = [
+const PRICE_SCALE_OPTIONS: SelectOption[] = [
   { value: "billion", label: "Tỷ" },
   { value: "million", label: "Triệu" },
   { value: "vnd", label: "VNĐ" },
-];
-
-const RENT_PRICE_UNIT_OPTIONS: SelectOption[] = [
-  { value: "million", label: "Triệu" },
-  { value: "billion", label: "Tỷ" },
 ];
 
 interface CustomSelectProps {
@@ -601,10 +596,6 @@ export interface UploadPropertyInitialData {
   ward?: string;
   address?: string;
   propertyType?: string;
-  listingType?: "sale" | "rent";
-  rentPeriod?: "month" | "year";
-  rentPriceUnit?: "million" | "billion";
-  salePriceUnit?: "billion" | "million" | "vnd";
   latitude?: string;
   longitude?: string;
   photos?: ListingFormImageItem[];
@@ -627,6 +618,8 @@ export function UploadPropertyForm({
   onCancel,
   onSubmitSuccess,
 }: UploadPropertyFormProps) {
+  const { user } = useAuth();
+  const [updateListing] = useState(createListingUpdater);
   const isEditing = Boolean(initialData?.id);
   const initialResolved = resolveLocation(initialData);
   const initialProvince = initialResolved.provinceName;
@@ -650,44 +643,22 @@ export function UploadPropertyForm({
     return [];
   });
 
-  const [listingType, setListingType] = useState<"sale" | "rent">(() => {
-    if (initialData?.listingType) return initialData.listingType;
-    if (initialData?.rawPayload?.loaiGiaoDich) {
-      return initialData.rawPayload.loaiGiaoDich === "cho_thue" ? "rent" : "sale";
-    }
-    if (initialData?.price && initialData.price.toLowerCase().includes("tháng")) {
-      return "rent";
-    }
-    return "sale";
-  });
+  const [transaction, setTransaction] = useState<LoaiGiaoDichApi>(
+    initialData?.rawPayload?.loaiGiaoDich ?? "ban"
+  );
+  const [donViGia, setDonViGia] = useState<DonViGiaApi | "">(
+    isEditing ? initialData?.rawPayload?.donViGia ?? "" : "vnd_tong"
+  );
+  const [priceScale, setPriceScale] = useState<PriceScale>(isEditing ? "vnd" : "billion");
+  const [price, setPrice] = useState(initialData?.rawPayload?.giaGoc ?? "");
+  const giaGoc = priceInVnd(price, priceScale);
+  const units = priceUnits[transaction];
 
-  const [rentPeriod, setRentPeriod] = useState<"month" | "year">(() => {
-    if (initialData?.rentPeriod) return initialData.rentPeriod;
-    if (initialData?.rawPayload?.donViGia === "vnd_nam") return "year";
-    return "month";
-  });
-
-  const [rentPriceUnit, setRentPriceUnit] = useState<"million" | "billion">(() => {
-    if (initialData?.rentPriceUnit) return initialData.rentPriceUnit;
-    if (
-      initialData?.price &&
-      (initialData.price.toLowerCase().includes("tỷ") ||
-        initialData.price.toLowerCase().includes("ty"))
-    ) {
-      return "billion";
-    }
-    return "million";
-  });
-
-  const [salePriceUnit, setSalePriceUnit] = useState<"billion" | "million" | "vnd">(() => {
-    if (initialData?.salePriceUnit) return initialData.salePriceUnit;
-    if (initialData?.price) {
-      const lower = initialData.price.toLowerCase();
-      if (lower.includes("triệu") || lower.includes("trieu")) return "million";
-      if (lower.includes("vnd") || lower.includes("đ")) return "vnd";
-    }
-    return "billion";
-  });
+  const changeTransaction = (next: LoaiGiaoDichApi) => {
+    setTransaction(next);
+    setDonViGia("");
+    if (!price) setPriceScale(next === "ban" ? "billion" : "million");
+  };
 
   const [propertyType, setPropertyType] = useState<string>(() => {
     if (initialData?.propertyType) return initialData.propertyType;
@@ -707,23 +678,9 @@ export function UploadPropertyForm({
     return "";
   });
 
-  const [price, setPrice] = useState<string>(() => {
-    if (initialData?.rawPayload?.giaGoc) {
-      // Giá trên thẻ tin đã được làm tròn, chỉ dùng giá gốc để nộp lại.
-      const rawGia = Number(initialData.rawPayload.giaGoc);
-      const unit = listingType === "sale" ? salePriceUnit : rentPriceUnit;
-      const factor = unit === "billion" ? 1_000_000_000 : unit === "million" ? 1_000_000 : 1;
-      return Number.isFinite(rawGia) ? String(rawGia / factor) : "";
-    }
-    const match = initialData?.price?.match(/[\d.,]+/);
-    return match ? match[0].replace(",", ".") : "";
-  });
-
-  const [area, setArea] = useState<string>(() => {
-    if (initialData?.area) return String(initialData.area);
-    if (initialData?.rawPayload?.dienTichM2) return String(initialData.rawPayload.dienTichM2);
-    return "";
-  });
+  const [area, setArea] = useState(
+    initialData?.rawPayload?.dienTichM2 ?? String(initialData?.area ?? "")
+  );
 
   const [selectedCity, setSelectedCity] = useState<string>(initialProvince);
   const [selectedWard, setSelectedWard] = useState<string>(initialWardName);
@@ -765,9 +722,6 @@ export function UploadPropertyForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const rentPeriodLabel = rentPeriod === "month" ? "tháng" : "năm";
-  const rentPriceUnitLabel = rentPriceUnit === "million" ? "triệu" : "tỷ";
-
   const activeProvinceObj = locations.provinces.find((p) => p.name === selectedCity);
   const availableWards = activeProvinceObj
     ? locations.wards.filter((w) => w.province_id === activeProvinceObj.id)
@@ -788,21 +742,6 @@ export function UploadPropertyForm({
     }
     return opts;
   }, [availableWards, selectedWard]);
-
-  // Tính toán giá trị giá gốc dạng số VNĐ để gửi lên API
-  const calculatedPriceInVnd = (() => {
-    const num = parseFloat(price);
-    if (isNaN(num) || num <= 0) return 0;
-
-    if (listingType === "sale") {
-      if (salePriceUnit === "billion") return Math.round(num * 1_000_000_000);
-      if (salePriceUnit === "million") return Math.round(num * 1_000_000);
-      return Math.round(num);
-    } else {
-      if (rentPriceUnit === "billion") return Math.round(num * 1_000_000_000);
-      return Math.round(num * 1_000_000);
-    }
-  })();
 
   const handleCityChange = (cityName: string) => {
     setSelectedCity(cityName);
@@ -974,12 +913,15 @@ export function UploadPropertyForm({
       toast.error("Vui lòng chọn loại bất động sản.", "Thiếu thông tin");
       return;
     }
-    if (!price || calculatedPriceInVnd <= 0) {
+    if (!donViGia || !units.includes(donViGia)) {
+      toast.error("Hãy chọn đơn vị giá phù hợp với loại giao dịch.", "Thiếu đơn vị giá");
+      return;
+    }
+    if (!giaGoc) {
       toast.error("Vui lòng nhập giá bất động sản hợp lệ lớn hơn 0.", "Giá không hợp lệ");
       return;
     }
-    const areaNum = parseFloat(area);
-    if (!area || isNaN(areaNum) || areaNum <= 0) {
+    if (!/^\d+(?:\.\d+)?$/.test(area) || Number(area) <= 0) {
       toast.error("Vui lòng nhập diện tích hợp lệ lớn hơn 0 (m²).", "Diện tích không hợp lệ");
       return;
     }
@@ -1024,13 +966,6 @@ export function UploadPropertyForm({
       return;
     }
 
-    let donViGia: DonViGiaApi = "vnd_tong";
-    if (listingType === "sale") {
-      donViGia = "vnd_tong";
-    } else {
-      donViGia = rentPeriod === "month" ? "vnd_thang" : "vnd_nam";
-    }
-
     const khuVuc = `${selectedWard}, ${selectedCity}`;
     const fullAddress = `${address.trim()}, ${khuVuc}`;
 
@@ -1038,11 +973,11 @@ export function UploadPropertyForm({
     const payload: CreateListingPayload = {
       tieuDe: title.trim(),
       moTa: description.trim(),
-      loaiGiaoDich: listingType === "sale" ? "ban" : "cho_thue",
+      loaiGiaoDich: transaction,
       loaiBds: mapPropertyTypeToApi(propertyType),
-      giaGoc: calculatedPriceInVnd.toString(),
+      giaGoc,
       donViGia,
-      dienTichM2: areaNum.toString(),
+      dienTichM2: area.replace(/^0+(?=\d)/, ""),
       diaChi: fullAddress,
       khuVuc,
       viDo: latitude,
@@ -1053,6 +988,10 @@ export function UploadPropertyForm({
     setIsSubmitting(true);
     try {
       if (isEditing && initialData?.id) {
+        if (!user?.id) {
+          toast.error("Vui lòng đăng nhập lại trước khi sửa tin.");
+          return;
+        }
         const phienBanDaXemId = initialData.phienBanHienTaiId;
         if (!phienBanDaXemId || initialData.phienBanCapNhat == null) {
           toast.error("Thiếu phiên bản tin. Hãy mở lại tin từ trang quản lý trước khi sửa.");
@@ -1065,9 +1004,7 @@ export function UploadPropertyForm({
         };
 
         try {
-          await listingService.updateListing(initialData.id, updatePayload, {
-            ifMatch: initialData.phienBanCapNhat,
-          });
+          await updateListing(user.id, initialData.id, initialData.phienBanCapNhat, updatePayload);
 
           toast.success(
             `Đã cập nhật và gửi duyệt lại tin “${title}”. Trạng thái: Chờ kiểm duyệt.`,
@@ -1100,6 +1037,10 @@ export function UploadPropertyForm({
           }
           if (apiErr.code === "TIN_KHONG_TON_TAI" || apiErr.status === 404) {
             toast.error("Tin không còn tồn tại hoặc bạn không có quyền sửa. Hãy tải lại danh sách tin.", "Không thể cập nhật tin");
+            return;
+          }
+          if (!apiErr.status || apiErr.status === 408 || apiErr.status >= 500) {
+            toast.error("Chưa nhận được xác nhận từ máy chủ. Hãy gửi lại cùng nội dung để kiểm tra kết quả.", "Chưa xác nhận cập nhật");
             return;
           }
           throw err;
@@ -1287,39 +1228,27 @@ export function UploadPropertyForm({
                   Loại hình <span className="required">*</span>
                 </p>
                 <div className="upload-type-options">
-                  <label className={`upload-type-option ${listingType === "sale" ? "selected" : ""}`}>
+                  <label className={`upload-type-option ${transaction === "ban" ? "selected" : ""}`}>
                     <input
                       type="radio"
                       name="listing-type"
                       value="sale"
-                      checked={listingType === "sale"}
-                      onChange={() => setListingType("sale")}
+                      checked={transaction === "ban"}
+                      onChange={() => changeTransaction("ban")}
                     />{" "}
                     Bán
                   </label>
-                  <label className={`upload-type-option ${listingType === "rent" ? "selected" : ""}`}>
+                  <label className={`upload-type-option ${transaction === "cho_thue" ? "selected" : ""}`}>
                     <input
                       type="radio"
                       name="listing-type"
                       value="rent"
-                      checked={listingType === "rent"}
-                      onChange={() => setListingType("rent")}
+                      checked={transaction === "cho_thue"}
+                      onChange={() => changeTransaction("cho_thue")}
                     />{" "}
                     Cho thuê
                   </label>
                 </div>
-
-                {listingType === "rent" && (
-                  <div className="upload-field upload-rent-period">
-                    <label htmlFor="rent-period">Hình thức cho thuê</label>
-                    <CustomSelect
-                      id="rent-period"
-                      value={rentPeriod}
-                      options={RENT_PERIOD_OPTIONS}
-                      onChange={(val) => setRentPeriod(val as "month" | "year")}
-                    />
-                  </div>
-                )}
               </div>
 
               <div className="upload-field">
@@ -1366,7 +1295,7 @@ export function UploadPropertyForm({
             <h2 className="upload-section-title">
               <span>
                 <strong>3</strong>{" "}
-                {listingType === "rent" ? "Giá cho thuê & Diện tích" : "Giá bán & Diện tích"}
+                {transaction === "cho_thue" ? "Giá cho thuê & Diện tích" : "Giá bán & Diện tích"}
               </span>
             </h2>
 
@@ -1377,70 +1306,48 @@ export function UploadPropertyForm({
               </span>
             </div>
 
-            <div className="upload-fields two">
+            <div className="upload-fields three">
+              <div className="upload-field">
+                <label htmlFor="price-unit">
+                  Đơn vị giá <span className="required">*</span>
+                </label>
+                <CustomSelect
+                  id="price-unit"
+                  value={donViGia}
+                  placeholder="Chọn đơn vị giá"
+                  options={units.map((value) => ({
+                    value,
+                    label: value === "vnd_tong" ? "VNĐ (tổng giá bán)" : formatDonViGiaLabel(value),
+                  }))}
+                  onChange={(value) => setDonViGia(value as DonViGiaApi)}
+                />
+              </div>
+
               <div className="upload-field">
                 <label htmlFor="price">
-                  {listingType === "rent" ? (
-                    <>
-                      Giá cho thuê ({rentPriceUnitLabel}/{rentPeriodLabel}){" "}
-                      <span className="required">*</span>
-                    </>
-                  ) : (
-                    <>
-                      Giá bán ({salePriceUnit === "billion" ? "Tỷ" : salePriceUnit === "million" ? "Triệu" : "VNĐ"}){" "}
-                      <span className="required">*</span>
-                    </>
-                  )}
+                  {transaction === "cho_thue" ? "Giá cho thuê" : "Giá bán"} <span className="required">*</span>
                 </label>
-
-                {listingType === "rent" ? (
-                  <div className="upload-price-control has-period">
-                    <input
-                      id="price"
-                      type="number"
-                      min="0"
-                      step="any"
-                      value={price}
-                      onChange={(e) => setPrice(e.target.value)}
-                      placeholder={rentPriceUnit === "million" ? "Ví dụ: 15" : "Ví dụ: 1.5"}
-                      aria-label={`Giá cho thuê, đơn vị ${rentPriceUnitLabel}/${rentPeriodLabel}`}
-                    />
-                    <CustomSelect
-                      value={rentPriceUnit}
-                      variant="unit"
-                      options={RENT_PRICE_UNIT_OPTIONS}
-                      onChange={(val) => setRentPriceUnit(val as "million" | "billion")}
-                      aria-label="Đơn vị giá cho thuê"
-                    />
-                    <span className="upload-price-period">/{rentPeriodLabel}</span>
-                  </div>
-                ) : (
-                  <div className="upload-price-control">
-                    <input
-                      id="price"
-                      type="number"
-                      min="0"
-                      step="any"
-                      value={price}
-                      onChange={(e) => setPrice(e.target.value)}
-                      placeholder={salePriceUnit === "billion" ? "Ví dụ: 3" : "Ví dụ: 850"}
-                    />
-                    <CustomSelect
-                      value={salePriceUnit}
-                      variant="unit"
-                      options={SALE_PRICE_UNIT_OPTIONS}
-                      onChange={(val) =>
-                        setSalePriceUnit(val as "billion" | "million" | "vnd")
-                      }
-                      aria-label="Đơn vị giá bán"
-                    />
-                  </div>
-                )}
-
-                {calculatedPriceInVnd > 0 && (
+                <div className="upload-price-control">
+                  <input
+                    id="price"
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={price}
+                    onChange={(e) => setPrice(e.target.value)}
+                    placeholder="Nhập giá"
+                  />
+                  <CustomSelect
+                    value={priceScale}
+                    variant="unit"
+                    options={PRICE_SCALE_OPTIONS}
+                    onChange={(value) => setPriceScale(value as PriceScale)}
+                    aria-label="Hệ số nhập giá"
+                  />
+                </div>
+                {giaGoc && donViGia && (
                   <span className="upload-price-converted">
-                    Thành tiền: {calculatedPriceInVnd.toLocaleString("vi-VN")} VNĐ
-                    {listingType === "rent" ? `/${rentPeriodLabel}` : ""}
+                    {formatGiaGocVaDonVi(giaGoc, donViGia)}
                   </span>
                 )}
               </div>

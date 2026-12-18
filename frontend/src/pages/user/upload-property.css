@@ -323,10 +323,6 @@
   accent-color: var(--upload-primary);
 }
 
-.upload-rent-period {
-  margin-top: 16px;
-}
-
 .upload-price-control {
   position: relative;
   display: flex;
@@ -396,11 +392,6 @@
   background: #f0f7f4 !important;
 }
 
-.upload-price-control.has-period .unit-trigger {
-  border-radius: 0 !important;
-  border-right: 1px solid #e6ece9 !important;
-}
-
 .upload-price-control .unit-dropdown {
   position: absolute !important;
   top: calc(100% + 4px) !important;
@@ -414,16 +405,6 @@
   box-shadow: 0 10px 25px rgba(18, 39, 31, 0.16) !important;
   z-index: 120 !important;
   overflow: hidden !important;
-}
-
-.upload-price-period {
-  flex: 0 0 auto !important;
-  padding: 0 14px 0 10px !important;
-  color: #64756e !important;
-  font-size: 13.5px !important;
-  font-weight: 500 !important;
-  white-space: nowrap !important;
-  user-select: none !important;
 }
 
 .upload-alert {
