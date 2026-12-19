@@ -794,7 +794,6 @@
   background: #ffffff;
   overflow: hidden;
   box-shadow: 0 1px 0 rgb(11 47 37 / 3%);
-  animation: homePulse 1.5s ease-in-out infinite;
 }
 
 .home-skeleton-img {
@@ -814,10 +813,5 @@
   height: 16px;
   background: #e2e8e5;
   border-radius: 4px;
-}
-
-@keyframes homePulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
 }
 

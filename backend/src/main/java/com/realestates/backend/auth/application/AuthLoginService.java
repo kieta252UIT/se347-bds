@@ -20,9 +20,11 @@ import com.realestates.backend.auth.exception.EmailNotVerifiedException;
 import com.realestates.backend.auth.infrastructure.DefaultAuthBrowserSessionLifecycleAdapter;
 import com.realestates.backend.auth.infrastructure.SessionTokenCryptoService;
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -31,6 +33,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.stereotype.Service;
 
 /**
@@ -293,7 +296,14 @@ public class AuthLoginService {
 
             return new LoginExecutionResult(responseBody, rawSessionCookie, csrfToken, newSession);
         } catch (RuntimeException ex) {
-            log.warn("Không tạo được phiên sau khi xác thực: {}", ex.getClass().getName());
+            Throwable cause = NestedExceptionUtils.getMostSpecificCause(ex);
+            StackTraceElement appFrame = Arrays.stream(cause.getStackTrace())
+                    .filter(frame -> frame.getClassName().startsWith("com.realestates.backend."))
+                    .findFirst()
+                    .orElse(null);
+            String sqlState = cause instanceof SQLException sqlException ? sqlException.getSQLState() : null;
+            log.warn("Không tạo được phiên sau khi xác thực: exception={}, cause={}, sqlState={}, at={}",
+                    ex.getClass().getSimpleName(), cause.getClass().getSimpleName(), sqlState, appFrame);
             throw new AuthProviderUnavailableException(AuthProviderUnavailableException.THONG_DIEP_MAC_DINH, ex);
         }
     }

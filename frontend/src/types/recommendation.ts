@@ -18,8 +18,8 @@ export interface TinGoiYItemDto {
   tinId: string; // UUID
   tieuDe: string;
   moTa?: string;
-  loaiGiaoDich: LoaiGiaoDichGoiY | string;
-  loaiBds: LoaiBdsGoiY | string;
+  loaiGiaoDich: LoaiGiaoDichGoiY;
+  loaiBds: LoaiBdsGoiY;
   giaGoc: number | string;
   donViGia: string;
   dienTichM2: number | string;

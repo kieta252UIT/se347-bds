@@ -3,7 +3,10 @@ package com.realestates.backend.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.realestates.backend.auth.domain.PhienXacThuc;
+import com.realestates.backend.auth.infrastructure.PostgreSqlPhienXacThucRepository;
 import com.realestates.backend.database.TestDatabaseSettings;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
@@ -88,6 +91,45 @@ class PostgresDatabaseIntegrationTest {
         );
 
         assertThat(queriedEmail).isEqualTo(email);
+    }
+
+    @Test
+    @Transactional
+    @DisplayName("Có thể tạo phiên đăng nhập mới khi trình duyệt giữ cookie của phiên cũ đã thu hồi")
+    void shouldReplaceRevokedLegacySession() {
+        UUID userId = UUID.randomUUID();
+        jdbcTemplate.update("INSERT INTO se214.tai_khoan (id, supabase_auth_user_id, email) VALUES (?, ?, ?)",
+                userId, UUID.randomUUID(), userId + "@bds-test.local");
+
+        var repository = new PostgreSqlPhienXacThucRepository(jdbcTemplate);
+        Instant now = Instant.now();
+        Instant expiresAt = now.plusSeconds(3600);
+        UUID oldProviderSessionId = UUID.randomUUID();
+        PhienXacThuc oldSession = PhienXacThuc.taoPhienMoi(UUID.randomUUID(), userId, "old-" + userId, 0L,
+                now, oldProviderSessionId, new byte[]{1}, new byte[]{2}, expiresAt, "v1");
+        repository.save(oldSession);
+        // Phiên thu hồi do đặt lại mật khẩu ở phiên bản cũ vẫn còn chứa token.
+        jdbcTemplate.update("""
+                UPDATE se214.phien_xac_thuc SET thu_hoi_luc = CURRENT_TIMESTAMP, ly_do_thu_hoi = ? WHERE id = ?
+                """, PhienXacThuc.LY_DO_DAT_LAI_MAT_KHAU, oldSession.getId());
+
+        PhienXacThuc newSession = PhienXacThuc.taoPhienMoi(UUID.randomUUID(), userId, "new-" + userId, 1L,
+                now, UUID.randomUUID(), new byte[]{3}, new byte[]{4}, expiresAt, "v1");
+        PhienXacThuc revoked = repository.replaceBrowserSessionAndSaveNew(oldSession.getMaCookieBam(), newSession, now)
+                .orElseThrow();
+        assertThat(revoked.isDaThuHoi()).isTrue();
+        assertThat(revoked.getRefreshTokenMaHoa()).isNull();
+        assertThat(repository.findById(newSession.getId()).orElseThrow().isDaThuHoi()).isFalse();
+
+        repository.save(revoked.daThuHoiProviderXong());
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT supabase_session_id FROM se214.phien_xac_thuc WHERE id = ? AND refresh_token_ma_hoa IS NULL
+                """, UUID.class, oldSession.getId())).isEqualTo(oldProviderSessionId);
+
+        assertThat(repository.revokeAllByTaiKhoanId(userId, PhienXacThuc.LY_DO_DAT_LAI_MAT_KHAU, now)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT refresh_token_ma_hoa IS NULL FROM se214.phien_xac_thuc WHERE id = ?
+                """, Boolean.class, newSession.getId())).isTrue();
     }
 
     @Test

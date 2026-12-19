@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
+import { prefersReducedMotion } from "@/utils/motion";
+import { GalleryImage } from "@/components/property/GalleryImage";
 import { moderationService } from "@/services/moderationService";
 import type { TinQuanLyDto } from "@/types/moderation";
 import {
@@ -700,7 +702,7 @@ export function ModerationQueuePage() {
     setActiveImageIdx(0);
     setRejectModalOpen(false);
     setRejectReason(item.rejectionReason || "");
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "instant" : "smooth" });
 
     // Nếu là tin thật từ Backend và đang chờ duyệt, gọi GET /api/moderation/listings/{id} để lấy đúng bản mới nhất & ETag
     if (item.backendTinId && item.status === "cho_kiem_duyet") {
@@ -983,7 +985,7 @@ export function ModerationQueuePage() {
 
               <div style={{ padding: "1.25rem" }}>
                 <div className="kdv-gallery-stage">
-                  <img
+                  <GalleryImage
                     src={viewingItem.images[safeImgIndex]}
                     alt={`${viewingItem.title} - ảnh ${safeImgIndex + 1}`}
                   />

@@ -61,8 +61,7 @@ export interface MyListingItem {
   id: string; // UUID hoặc id định danh
   title: string;
   price: string;
-  priceVnd?: number;
-  area: number;
+  area: string;
   address: string;
   wardId?: number;
   city?: string;
@@ -79,30 +78,21 @@ export interface MyListingItem {
 }
 
 /**
- * Cấu trúc dữ liệu tin trả về từ GET /api/me/listings
+ * GET /api/me/listings và GET /api/me/listings/{id} giữ giá và diện tích
+ * dưới dạng chuỗi thập phân như payload khi ghi tin.
  */
-export interface ServerListingResponse {
+export interface ServerListingResponse extends Omit<CreateListingPayload, "viDo" | "kinhDo"> {
   id: string;
-  tieuDe?: string;
-  moTa?: string;
-  loaiGiaoDich?: LoaiGiaoDichApi;
-  loaiBds?: LoaiBdsApi;
-  giaGoc?: string | number;
-  donViGia?: DonViGiaApi;
-  dienTichM2?: string | number;
-  diaChi?: string;
-  khuVuc?: string;
-  viDo?: string | number;
-  kinhDo?: string | number;
-  trangThai?: string;
-  lyDoTuChoi?: string;
-  lyDoNgungHienThi?: string | null;
-  phienBanHienTaiId?: string;
-  soPhienBan?: number;
-  phienBanCapNhat?: number;
-  ngayDang?: string;
-  anhIds?: string[];
-  anhDaiDienUrl?: string;
+  viDo: string | number;
+  kinhDo: string | number;
+  trangThai: string;
+  lyDoTuChoi: string | null;
+  lyDoNgungHienThi: string | null;
+  phienBanHienTaiId: string;
+  soPhienBan: number;
+  phienBanCapNhat: number;
+  ngayDang: string | null;
+  anhDaiDienUrl: string | null;
 }
 
 /**

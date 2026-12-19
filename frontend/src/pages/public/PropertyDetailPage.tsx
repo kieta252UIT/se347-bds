@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { ReportListingModal } from "@/components/property/ReportListingModal";
+import { GalleryImage } from "@/components/property/GalleryImage";
 import { searchService } from "@/services/searchService";
 import { favoriteService } from "@/services/favoriteService";
-import { mockProperties } from "@/data/mockProperties";
-import type { MyListingItem } from "@/types/listing";
+import { listingService } from "@/services/listingService";
+import { API_BASE_URL } from "@/services/api";
+import type { ServerListingResponse } from "@/types/listing";
 import type { TinCongKhaiDto } from "@/types/search";
 import {
   formatDienTichM2,
@@ -17,146 +19,41 @@ import {
 } from "@/utils/priceFormatter";
 import "./property-detail-page.css";
 
-const DEFAULT_FALLBACK_IMAGE =
-  "https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=1200&q=82";
+// Cuộn riêng dải ảnh thu nhỏ, giữ nguyên vị trí đọc của trang.
+function centerThumbnail(button: HTMLButtonElement | null) {
+  const strip = button?.parentElement;
+  if (!button || !strip || strip.scrollWidth <= strip.clientWidth) return;
+  strip.scrollTo({ left: button.offsetLeft + (button.offsetWidth - strip.clientWidth) / 2 });
+}
 
-function buildTinFromMyListing(
-  myItem: MyListingItem,
-  ownerFallback?: { hoTen?: string | null; soDienThoai?: string | null }
-): TinCongKhaiDto {
-  const raw = myItem.rawPayload;
-  const loaiGiaoDich =
-    raw?.loaiGiaoDich === "cho_thue" || myItem.price?.includes("/")
-      ? "cho_thue"
-      : "ban";
-  const donViGia =
-    raw?.donViGia || (loaiGiaoDich === "cho_thue" ? "vnd_thang" : "vnd_tong");
-  const loaiBds = raw?.loaiBds || "can_ho";
-  const giaGoc = String(raw?.giaGoc ?? myItem.priceVnd ?? 0);
-  const dienTichM2 = String(raw?.dienTichM2 ?? myItem.area ?? 0);
-  const imageList =
-    raw?.anhIds && raw.anhIds.length > 0
-      ? raw.anhIds.map((imgId: string, idx: number) => ({
-          id: imgId,
-          thuTu: idx + 1,
-          duongDanDoc: `/api/images/${imgId}/content`,
-        }))
-      : [
-          {
-            id: "my-img-1",
-            thuTu: 1,
-            duongDanDoc: myItem.image || DEFAULT_FALLBACK_IMAGE,
-          },
-        ];
+const ownerStatuses: Record<string, string> = {
+  cho_kiem_duyet: "Chờ kiểm duyệt",
+  da_duyet: "Đã duyệt",
+  bi_tu_choi: "Bị từ chối",
+  da_xoa: "Đã xóa",
+  bi_go_vi_pham: "Đã gỡ do vi phạm",
+};
 
+function ownerDetail(item: ServerListingResponse) {
   return {
-    id: String(myItem.id),
-    trangThai: "da_duyet",
-    ngayDang: new Date().toISOString(),
+    id: item.id,
+    trangThai: item.trangThai,
+    ngayDang: item.ngayDang,
+    lyDo: item.lyDoTuChoi || item.lyDoNgungHienThi,
     noiDung: {
-      id: myItem.phienBanHienTaiId || `ver-${myItem.id}`,
-      soPhienBan: 1,
-      tieuDe: raw?.tieuDe || myItem.title,
-      moTa:
-        raw?.moTa ||
-        `${myItem.title}. Địa chỉ: ${myItem.address || "Đang cập nhật"}.`,
-      loaiGiaoDich,
-      loaiBds,
-      giaGoc,
-      donViGia,
+      ...item,
       giaQuyDoiHienThi: null,
-      dienTichM2,
-      diaChi: raw?.diaChi || myItem.address || "Đang cập nhật",
-      khuVuc:
-        raw?.khuVuc ||
-        [myItem.ward, myItem.city].filter(Boolean).join(", ") ||
-        myItem.address ||
-        "Đang cập nhật",
-      viDo: String(raw?.viDo ?? "10.7769"),
-      kinhDo: String(raw?.kinhDo ?? "106.7009"),
-      taoLuc: new Date().toISOString(),
-      anh: imageList,
-    },
-    lienHe: {
-      hoTen: ownerFallback?.hoTen || "Chủ sở hữu tin đăng",
-      soDienThoai: ownerFallback?.soDienThoai || null,
+      anh: item.anhIds.map((id, index) => ({
+        id,
+        thuTu: index + 1,
+        duongDanDoc: `${API_BASE_URL}/images/${encodeURIComponent(id)}/content`,
+      })),
     },
   };
 }
 
-function buildDemoTinCongKhai(numericId: number): TinCongKhaiDto | null {
-  const found = mockProperties.find((item) => Number(item.id) === numericId);
-  if (!found) return null;
-
-  const isRent = found.transaction === "Cho thuê";
-  const loaiGiaoDich = isRent ? "cho_thue" : "ban";
-  const donViGia = isRent ? "vnd_thang" : "vnd_tong";
-  const loaiBds =
-    found.type === "Căn hộ chung cư"
-      ? "can_ho"
-      : found.type === "Nhà riêng"
-      ? "nha_rieng"
-      : found.type === "Đất nền"
-      ? "dat"
-      : found.type === "Phòng trọ"
-      ? "phong_tro"
-      : "khac";
-
-  const sizeNum = Number(found.size) || 75;
-  const pricePerM2 = Math.round(found.priceValue / sizeNum);
-
-  return {
-    id: String(found.id),
-    trangThai: "da_duyet",
-    ngayDang: "2026-11-20T08:30:00Z",
-    noiDung: {
-      id: `demo-ver-${found.id}`,
-      soPhienBan: 1,
-      tieuDe: found.title,
-      moTa: `${found.title} tọa lạc tại ${found.place}. Không gian thiết kế thoáng đãng, kết nối giao thông thuận tiện đến các tiện ích trung tâm, trường học và khu thương mại. Thông tin đã được kiểm duyệt công khai trên hệ thống HomeFinder.`,
-      loaiGiaoDich,
-      loaiBds,
-      giaGoc: String(found.priceValue),
-      donViGia,
-      giaQuyDoiHienThi: {
-        giaTri: `${pricePerM2}.00`,
-        donVi: isRent ? "vnd_m2_thang" : "vnd_m2",
-        chuThich: "Giá quy đổi tham khảo; không dùng để lọc.",
-      },
-      dienTichM2: String(sizeNum),
-      diaChi: `${found.ward || found.place}`,
-      khuVuc: found.place,
-      viDo: "10.7885",
-      kinhDo: "106.7425",
-      taoLuc: "2026-11-20T08:00:00Z",
-      anh: [
-        {
-          id: `img-${found.id}-1`,
-          thuTu: 1,
-          duongDanDoc: found.image || DEFAULT_FALLBACK_IMAGE,
-        },
-        {
-          id: `img-${found.id}-2`,
-          thuTu: 2,
-          duongDanDoc:
-            "https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1200&q=82",
-        },
-        {
-          id: `img-${found.id}-3`,
-          thuTu: 3,
-          duongDanDoc:
-            "https://images.unsplash.com/photo-1600566753086-00f18fb6b3ea?auto=format&fit=crop&w=1200&q=82",
-        },
-      ],
-    },
-    lienHe: {
-      hoTen: "Nguyễn Minh Tuấn",
-      soDienThoai: "0908341289",
-    },
-  };
-}
-
-function formatDateTimeVi(isoString: string): string {
+function formatDateTimeVi(isoString: string | null): string {
+  if (!isoString) return "Chưa công khai";
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return isoString;
   return new Intl.DateTimeFormat("vi-VN", {
@@ -169,14 +66,18 @@ function formatDateTimeVi(isoString: string): string {
 }
 
 export function PropertyDetailPage() {
-  const { id } = useParams<{ id: string }>();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const { isAuthenticated, isUser, user } = useAuth();
+  const { id, ownerId } = useParams();
+  const { user } = useAuth();
+  const listingId = ownerId ?? id ?? "";
+  return <ListingDetail key={`${ownerId ? user?.id : "public"}:${listingId}`} id={listingId} ownerView={!!ownerId} />;
+}
 
-  const [listing, setListing] = useState<TinCongKhaiDto | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [notFound, setNotFound] = useState<boolean>(false);
+function ListingDetail({ id, ownerView }: { id: string; ownerView: boolean }) {
+  const navigate = useNavigate();
+  const { isAuthenticated, isUser, user, isLoading: checkingSession } = useAuth();
+  const [listing, setListing] = useState<TinCongKhaiDto | ReturnType<typeof ownerDetail> | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const validId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeImageIdx, setActiveImageIdx] = useState<number>(0);
   const [isLightboxOpen, setIsLightboxOpen] = useState<boolean>(false);
@@ -190,91 +91,42 @@ export function PropertyDetailPage() {
   const [anhChinhDaTai, setAnhChinhDaTai] = useState<boolean>(false);
 
   useEffect(() => {
-    if (!id) {
-      setNotFound(true);
+    if (!validId) {
       setIsLoading(false);
       return;
     }
+    const request = new AbortController();
+    const load = ownerView
+      ? listingService.getMyListing(id, request.signal).then(ownerDetail)
+      : searchService.getPublicListingDetail(id, request.signal);
 
-    let active = true;
-    setIsLoading(true);
-    setNotFound(false);
-    setErrorMsg(null);
-    setActiveImageIdx(0);
-    setAnhChinhDaTai(false);
+    load.then((data) => {
+      if (!request.signal.aborted) setListing(data);
+    }).catch((err: unknown) => {
+      if (request.signal.aborted) return;
+      const status = (err as { status?: number })?.status;
+      if (status !== 404) {
+        setErrorMsg(status === 403
+          ? "Bạn không có quyền xem tin này."
+          : "Không thể tải thông tin bất động sản lúc này. Vui lòng thử lại sau.");
+      }
+    }).finally(() => {
+      if (!request.signal.aborted) setIsLoading(false);
+    });
+    return () => request.abort();
+  }, [id, ownerView, validId]);
 
-    searchService
-      .getPublicListingDetail(id)
-      .then((data) => {
-        if (!active) return;
-        setListing(data);
-        setIsLoading(false);
-        if (
-          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-            id
-          ) &&
-          isAuthenticated &&
-          isUser &&
-          user?.emailDaXacMinh
-        ) {
-          searchService.recordListingView(id).catch((err) => {
-            console.warn("Không thể ghi nhận lượt xem tin:", err);
-          });
-        }
-      })
-      .catch((err: unknown) => {
-        if (!active) return;
-        // api.ts trả lỗi đã chuẩn hóa: mã HTTP nằm ở err.status.
-        const status = (err as { status?: number })?.status;
-
-        // 1. Kiểm tra nếu người dùng bấm xem từ trang Quản lý tin đăng cá nhân (/quan-ly-tin)
-        const statePreview = (
-          location.state as { previewMyListing?: MyListingItem } | null
-        )?.previewMyListing;
-        const matchedMyListing =
-          statePreview && String(statePreview.id) === String(id)
-            ? statePreview
-            : undefined;
-
-        if (matchedMyListing) {
-          setListing(
-            buildTinFromMyListing(matchedMyListing, {
-              hoTen: user?.hoTen,
-              soDienThoai: user?.soDienThoai,
-            })
-          );
-          setIsLoading(false);
-          return;
-        }
-
-        // 2. Nếu là ID số của dữ liệu mẫu minh họa khi xem demo
-        if (/^\d+$/.test(id)) {
-          const demo = buildDemoTinCongKhai(Number(id));
-          if (demo) {
-            setListing(demo);
-            setIsLoading(false);
-            return;
-          }
-        }
-
-        if (status === 404) {
-          setNotFound(true);
-        } else {
-          setErrorMsg(
-            "Không thể tải thông tin bất động sản lúc này. Vui lòng thử lại sau."
-          );
-        }
-        setIsLoading(false);
+  useEffect(() => {
+    if (listing && !ownerView && isUser && user?.emailDaXacMinh) {
+      void searchService.recordListingView(id).catch((err) => {
+        console.warn("Không thể ghi nhận lượt xem tin:", err);
       });
-
-    return () => {
-      active = false;
-    };
-  }, [id, isAuthenticated, isUser, location.state, user?.emailDaXacMinh, user?.hoTen, user?.soDienThoai]);
+    }
+  }, [id, listing, ownerView, isUser, user?.emailDaXacMinh]);
 
   // Kiểm tra trạng thái đã lưu trong danh sách yêu thích (đọc đủ các trang ngoài 50 mục đầu - M14)
   useEffect(() => {
-    if (!isAuthenticated || !id || /^\d+$/.test(id)) return;
+    if (!isUser || ownerView || !validId) return;
     let active = true;
     setIsFavorite(false);
     setLoiYeuThich(false);
@@ -294,15 +146,10 @@ export function PropertyDetailPage() {
     return () => {
       active = false;
     };
-  }, [isAuthenticated, id, luotTaiYeuThich]);
+  }, [isUser, user?.id, id, validId, ownerView, luotTaiYeuThich]);
 
   const images = useMemo(() => {
-    if (!listing?.noiDung?.anh || listing.noiDung.anh.length === 0) {
-      return [
-        { id: "fallback", thuTu: 1, duongDanDoc: DEFAULT_FALLBACK_IMAGE },
-      ];
-    }
-    return [...listing.noiDung.anh].sort((a, b) => a.thuTu - b.thuTu);
+    return [...(listing?.noiDung.anh ?? [])].sort((a, b) => a.thuTu - b.thuTu);
   }, [listing]);
 
   useEffect(() => {
@@ -333,12 +180,7 @@ export function PropertyDetailPage() {
   }, [isLightboxOpen, images.length]);
 
   const handleToggleFavorite = async () => {
-    if (!listing) return;
-
-    if (/^\d+$/.test(listing.id)) {
-      setIsFavorite((prev) => !prev);
-      return;
-    }
+    if (!listing || ownerView) return;
 
     if (!isAuthenticated) {
       navigate("/dang-nhap", {
@@ -390,7 +232,7 @@ export function PropertyDetailPage() {
     );
   }
 
-  if (notFound || !listing) {
+  if (!listing) {
     return (
       <div className="pdp-container">
         <div
@@ -400,7 +242,7 @@ export function PropertyDetailPage() {
           <h2 style={{ margin: "0 0 10px", color: "#142c23" }}>
             {errorMsg
               ? "Không thể tải dữ liệu"
-              : "Không tìm thấy tin đăng công khai"}
+              : "Không tìm thấy tin đăng"}
           </h2>
           <p
             style={{
@@ -412,25 +254,27 @@ export function PropertyDetailPage() {
             }}
           >
             {errorMsg ||
-              "Tin đăng này không tồn tại, đang chờ kiểm duyệt, đã bị gỡ hoặc tài khoản chủ sở hữu hiện không đủ điều kiện hiển thị công khai."}
+              (ownerView ? "Tin không tồn tại hoặc không thuộc tài khoản của bạn." :
+                "Tin đăng này không tồn tại hoặc hiện không hiển thị công khai.")}
           </p>
-          <Link to="/tim-kiem" className="pdp-back-btn">
-            ← Quay lại trang tìm kiếm
+          <Link to={ownerView ? "/quan-ly-tin" : "/tim-kiem"} className="pdp-back-btn">
+            {ownerView ? "← Quay lại quản lý tin" : "← Quay lại trang tìm kiếm"}
           </Link>
         </div>
       </div>
     );
   }
 
-  const { noiDung, lienHe } = listing;
+  const { noiDung } = listing;
+  const lienHe = "lienHe" in listing ? listing.lienHe : user;
   const originalPriceText = formatGiaGocVaDonVi(
     noiDung.giaGoc,
     noiDung.donViGia
   );
   const convertedPriceText = formatGiaQuyDoi(noiDung.giaQuyDoiHienThi);
   const activeImage = images[activeImageIdx] || images[0];
-  const latNum = Number(noiDung.viDo) || 10.7769;
-  const lngNum = Number(noiDung.kinhDo) || 106.7009;
+  const latNum = Number(noiDung.viDo);
+  const lngNum = Number(noiDung.kinhDo);
   const googleMapsUrl = `https://www.google.com/maps?q=${latNum},${lngNum}`;
   const ownerName = lienHe?.hoTen?.trim() || "Chủ sở hữu bất động sản";
   const ownerPhone = lienHe?.soDienThoai?.trim() || null;
@@ -461,14 +305,14 @@ export function PropertyDetailPage() {
         <nav className="pdp-breadcrumb" aria-label="Đường dẫn điều hướng">
           <Link to="/">Trang chủ</Link>
           <span>/</span>
-          <Link to="/tim-kiem">Tìm kiếm</Link>
+          {ownerView ? <Link to="/quan-ly-tin">Quản lý tin</Link> : <Link to="/tim-kiem">Tìm kiếm</Link>}
           <span>/</span>
           <span>{formatLoaiBdsLabel(noiDung.loaiBds)}</span>
         </nav>
       </div>
 
       {/* Khu vực bộ sưu tập ảnh (lazy loading) */}
-      <section className="pdp-gallery" aria-label="Hình ảnh bất động sản">
+      {activeImage && <section className="pdp-gallery" aria-label="Hình ảnh bất động sản">
         <div
           className="pdp-main-image-wrap"
           onClick={() => setIsLightboxOpen(true)}
@@ -484,7 +328,7 @@ export function PropertyDetailPage() {
           title="Nhấn vào hình để xem đầy đủ"
           style={{ cursor: "zoom-in" }}
         >
-          <img
+          <GalleryImage
             src={activeImage.duongDanDoc}
             alt={`${noiDung.tieuDe} - Ảnh ${activeImageIdx + 1}`}
             className="pdp-main-image"
@@ -547,6 +391,7 @@ export function PropertyDetailPage() {
             {images.map((img, idx) => (
               <button
                 key={img.id}
+                ref={idx === activeImageIdx ? centerThumbnail : null}
                 type="button"
                 className={`pdp-thumb-btn ${
                   idx === activeImageIdx ? "active" : ""
@@ -566,12 +411,19 @@ export function PropertyDetailPage() {
             ))}
           </div>
         )}
-      </section>
+      </section>}
 
       <div className="pdp-grid">
         {/* Cột trái: Thông tin chi tiết, giá gốc, giá quy đổi, mô tả và vị trí */}
         <div className="pdp-main">
           <section className="pdp-card">
+            {"lyDo" in listing && (
+              <div className="pdp-owner-status">
+                <strong>{ownerStatuses[listing.trangThai] ?? listing.trangThai}</strong>
+                {" · Phiên bản "}{noiDung.soPhienBan}
+                {listing.lyDo && <p>{listing.lyDo}</p>}
+              </div>
+            )}
             <h1 className="pdp-title">{noiDung.tieuDe}</h1>
             <p className="pdp-address-line">
               <svg
@@ -658,7 +510,7 @@ export function PropertyDetailPage() {
                 <strong>{noiDung.khuVuc}</strong>
               </div>
               <div className="pdp-spec-item">
-                <span>Ngày đăng công khai</span>
+                <span>{ownerView ? "Ngày đăng tin" : "Ngày đăng công khai"}</span>
                 <strong>{formatDateTimeVi(listing.ngayDang)}</strong>
               </div>
             </div>
@@ -714,7 +566,7 @@ export function PropertyDetailPage() {
               <div className="pdp-owner-info">
                 <small>Người đăng tin</small>
                 <strong>{ownerName}</strong>
-                <span className="pdp-owner-verified">✓ Tin đã kiểm duyệt</span>
+                {listing.trangThai === "da_duyet" && <span className="pdp-owner-verified">✓ Tin đã kiểm duyệt</span>}
               </div>
             </div>
 
@@ -766,51 +618,53 @@ export function PropertyDetailPage() {
                 </div>
               )}
 
-              <button
-                type="button"
-                className={`pdp-fav-action-btn ${
-                  isFavorite ? "favorited" : ""
-                }`}
-                onClick={handleToggleFavorite}
-                disabled={isTogglingFav || dangTaiYeuThich || loiYeuThich}
-                aria-pressed={isFavorite}
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  width="18"
-                  height="18"
-                  fill={isFavorite ? "currentColor" : "none"}
-                  stroke="currentColor"
-                  strokeWidth="1.9"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M20.8 8.5c0 5.5-8.8 10.4-8.8 10.4S3.2 14 3.2 8.5A4.3 4.3 0 0 1 11 6l1 1.2L13 6a4.3 4.3 0 0 1 7.8 2.5Z" />
-                </svg>
-                {isFavorite
-                  ? "Đã lưu vào tin yêu thích (Bỏ lưu)"
-                  : "Lưu vào danh sách yêu thích"}
-              </button>
-              {loiYeuThich && (
-                <p role="alert">
-                  Chưa đọc được danh sách tin đã lưu.{" "}
-                  <button type="button" onClick={() => setLuotTaiYeuThich((luot) => luot + 1)}>Thử lại</button>
-                </p>
-              )}
-              {(!isAuthenticated || isUser) && !/^\d+$/.test(String(listing.id)) && (
-                <ReportListingModal
-                  key={`${listing.id}:${user?.id ?? "guest"}`}
-                  listingId={String(listing.id)}
-                  listingTitle={noiDung.tieuDe}
-                  onOpen={() => {
-                    if (isAuthenticated) return true;
-                    navigate("/dang-nhap", {
-                      state: { from: { pathname: `/tin-dang/${listing.id}` } },
-                    });
-                    return false;
-                  }}
-                />
+              {!checkingSession && !ownerView && (!isAuthenticated || isUser) && (
+                <>
+                  <button
+                    type="button"
+                    className={`pdp-fav-action-btn ${
+                      isFavorite ? "favorited" : ""
+                    }`}
+                    onClick={handleToggleFavorite}
+                    disabled={isTogglingFav || dangTaiYeuThich || loiYeuThich}
+                    aria-pressed={isFavorite}
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      width="18"
+                      height="18"
+                      fill={isFavorite ? "currentColor" : "none"}
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M20.8 8.5c0 5.5-8.8 10.4-8.8 10.4S3.2 14 3.2 8.5A4.3 4.3 0 0 1 11 6l1 1.2L13 6a4.3 4.3 0 0 1 7.8 2.5Z" />
+                    </svg>
+                    {isFavorite
+                      ? "Đã lưu vào tin yêu thích (Bỏ lưu)"
+                      : "Lưu vào danh sách yêu thích"}
+                  </button>
+                  {loiYeuThich && (
+                    <p role="alert">
+                      Chưa đọc được danh sách tin đã lưu.{" "}
+                      <button type="button" onClick={() => setLuotTaiYeuThich((luot) => luot + 1)}>Thử lại</button>
+                    </p>
+                  )}
+                  <ReportListingModal
+                    key={`${listing.id}:${user?.id ?? "guest"}`}
+                    listingId={String(listing.id)}
+                    listingTitle={noiDung.tieuDe}
+                    onOpen={() => {
+                      if (isAuthenticated) return true;
+                      navigate("/dang-nhap", {
+                        state: { from: { pathname: `/tin-dang/${listing.id}` } },
+                      });
+                      return false;
+                    }}
+                  />
+                </>
               )}
             </div>
 
@@ -823,7 +677,7 @@ export function PropertyDetailPage() {
       </div>
 
       {/* Lightbox xem đầy đủ hình ảnh */}
-      {isLightboxOpen && (
+      {isLightboxOpen && activeImage && (
         <div
           className="pdp-lightbox-backdrop"
           role="dialog"
@@ -868,7 +722,7 @@ export function PropertyDetailPage() {
               </button>
             )}
 
-            <img
+            <GalleryImage
               src={activeImage.duongDanDoc}
               alt={`${noiDung.tieuDe} - Ảnh đầy đủ ${activeImageIdx + 1}`}
               className="pdp-lightbox-img"
@@ -899,12 +753,14 @@ export function PropertyDetailPage() {
               {images.map((img, idx) => (
                 <button
                   key={`lb-${img.id}`}
+                  ref={idx === activeImageIdx ? centerThumbnail : null}
                   type="button"
                   className={`pdp-lightbox-thumb ${
                     idx === activeImageIdx ? "active" : ""
                   }`}
                   onClick={() => setActiveImageIdx(idx)}
                   aria-label={`Chọn xem ảnh ${idx + 1}`}
+                  aria-pressed={idx === activeImageIdx}
                 >
                   <img src={img.duongDanDoc} alt={`Ảnh ${idx + 1}`} />
                 </button>

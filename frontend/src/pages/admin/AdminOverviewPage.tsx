@@ -1,47 +1,31 @@
+import { useEffect, useState } from "react";
+import { layDanhSachYeuCauKhoa } from "@/services/adminService";
+import type { TrangKetQua, YeuCauKhoaTaiKhoan } from "@/types/admin";
 import { Link } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 
-const pendingAdminTasks = [
-  {
-    id: "CV-01",
-    category: "Đề xuất khóa từ Kiểm duyệt viên",
-    priorityLabel: "Cần phê duyệt",
-    subject: "Tài khoản: canho.dongnam@gmail.com (Trương Hoàng Long)",
-    detail: "Tái phạm đăng tin ảo và trùng lặp 4 lần trong tháng. Kiểm duyệt viên đề xuất khóa tài khoản.",
-    link: "/admin/tai-khoan",
-    badgeClass: "purple",
-  },
-  {
-    id: "CV-02",
-    category: "Lệch đối soát giao dịch tự động",
-    priorityLabel: "Đối soát tài chính",
-    subject: "Giao dịch nạp ví #GD-20261118-0092 (3.500.000đ)",
-    detail: "Cổng thanh toán báo thành công nhưng phản hồi cộng tiền vào ví người dùng bị trễ.",
-    link: "/admin/doi-soat",
-    badgeClass: "amber",
-  },
-  {
-    id: "CV-03",
-    category: "Khiếu nại gói đẩy tin & gỡ bài",
-    priorityLabel: "Khiếu nại mới",
-    subject: "Khiếu nại #KN-4012 từ khách hàng phamgia.bds@gmail.com",
-    detail: "Yêu cầu xem xét lại quyết định gỡ tin TIN-2026-0811 và bồi hoàn 4 ngày gói VIP.",
-    link: "/admin/khieu-nai",
-    badgeClass: "red",
-  },
-  {
-    id: "CV-04",
-    category: "Kháng cáo mở khóa qua Email",
-    priorityLabel: "Hỗ trợ tài khoản",
-    subject: "Tài khoản: hoangminh.land@gmail.com",
-    detail: "Người dùng gửi giấy ủy quyền chính chủ qua email kháng cáo xin mở khóa tài khoản.",
-    link: "/admin/tai-khoan",
-    badgeClass: "blue",
-  },
-];
+const lockQueueUrl = "/admin/tai-khoan?tab=de-xuat-khoa";
 
 export function AdminOverviewPage() {
   const { user } = useAuth();
+  const [queue, setQueue] = useState<TrangKetQua<YeuCauKhoaTaiKhoan> | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const loading = !queue && !failed;
+
+  useEffect(() => {
+    const request = new AbortController();
+    setFailed(false);
+    setQueue(null);
+    layDanhSachYeuCauKhoa({ trangThai: "cho_admin", trang: 0, kichThuoc: 8 }, request.signal)
+      .then((page) => {
+        if (!request.signal.aborted) setQueue(page);
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setFailed(true);
+      });
+    return () => request.abort();
+  }, [refresh, user?.id]);
 
   return (
     <div>
@@ -64,44 +48,43 @@ export function AdminOverviewPage() {
 
       {/* 4 KPI vận hành nhanh trong ngày */}
       <div className="staff-kpi-grid">
-        <div className="staff-kpi-card">
+        <Link className="staff-kpi-card" to={lockQueueUrl} style={{ textDecoration: "none" }}>
           <div className="staff-kpi-top">
-            <span className="staff-kpi-label">Đề xuất khóa & Kháng cáo chờ duyệt</span>
+            <span className="staff-kpi-label">Đề xuất khóa chờ duyệt</span>
             <span className="staff-badge purple">Tài khoản</span>
           </div>
-          <div className="staff-kpi-value">5</div>
+          <div className="staff-kpi-value">{queue?.tongSo ?? "—"}</div>
           <div className="staff-kpi-sub">
-            <span className="staff-kpi-trend-warn">3 đề xuất từ Kiểm duyệt viên</span>
-            <span>• 2 email kháng cáo</span>
+            {loading ? "Đang tải…" : failed ? "Không tải được số liệu" : "Xem phiếu từ kiểm duyệt viên →"}
           </div>
-        </div>
+        </Link>
 
-        <div className="staff-kpi-card">
+        <Link to="/admin/doi-soat" className="staff-kpi-card" style={{ textDecoration: "none" }}>
           <div className="staff-kpi-top">
             <span className="staff-kpi-label">Giao dịch lệch đối soát 02:00</span>
-            <span className="staff-badge amber">Tài chính ví</span>
+            <span className="staff-badge amber">Dữ liệu mẫu</span>
           </div>
           <div className="staff-kpi-value">2</div>
           <div className="staff-kpi-sub">
             <span className="staff-kpi-trend-warn">Cần điều chỉnh ví thủ công</span>
           </div>
-        </div>
+        </Link>
 
-        <div className="staff-kpi-card">
+        <Link to="/admin/khieu-nai" className="staff-kpi-card" style={{ textDecoration: "none" }}>
           <div className="staff-kpi-top">
             <span className="staff-kpi-label">Khiếu nại người dùng chờ xử lý</span>
-            <span className="staff-badge red">Khiếu nại</span>
+            <span className="staff-badge red">Dữ liệu mẫu</span>
           </div>
           <div className="staff-kpi-value">4</div>
           <div className="staff-kpi-sub">
             <span>Liên quan bồi hoàn gói đẩy tin</span>
           </div>
-        </div>
+        </Link>
 
         <div className="staff-kpi-card">
           <div className="staff-kpi-top">
             <span className="staff-kpi-label">Trạng thái vận hành hệ thống</span>
-            <span className="staff-badge green">Ổn định</span>
+            <span className="staff-badge green">Dữ liệu mẫu</span>
           </div>
           <div className="staff-kpi-value">100%</div>
           <div className="staff-kpi-sub">
@@ -110,53 +93,63 @@ export function AdminOverviewPage() {
         </div>
       </div>
 
-      {/* Bảng 1: Hàng chờ tác vụ cần Quản trị viên phê duyệt */}
       <div className="staff-card">
         <div className="staff-card-header">
           <div>
-            <h3 className="staff-card-title">Hàng chờ tác vụ ưu tiên cần Quản trị viên quyết định</h3>
-            <p className="staff-card-subtitle">
-              Tổng hợp từ đề xuất của Kiểm duyệt viên, phiên đối soát tự động 02:00 và khiếu nại khách hàng
-            </p>
+            <h3 className="staff-card-title">Đề xuất khóa tài khoản chờ quyết định</h3>
+            {queue && queue.tongSo > 0 && (
+              <p className="staff-card-subtitle">Hiển thị {queue.noiDung.length} trong {queue.tongSo} phiếu</p>
+            )}
+          </div>
+          <div className="staff-header-actions">
+            <button type="button" className="staff-btn staff-btn-outline staff-btn-sm"
+              disabled={loading} onClick={() => setRefresh((n) => n + 1)}>
+              {failed ? "Thử lại" : "Làm mới"}
+            </button>
+            <Link to={lockQueueUrl} className="staff-btn staff-btn-dark staff-btn-sm">Xem tất cả →</Link>
           </div>
         </div>
-
         <div className="staff-table-wrap">
-          <table className="staff-table">
-            <thead>
-              <tr>
-                <th>Mã việc</th>
-                <th>Phân loại</th>
-                <th>Đối tượng / Hồ sơ</th>
-                <th>Chi tiết cần xử lý</th>
-                <th>Thao tác</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pendingAdminTasks.map((t) => (
-                <tr key={t.id}>
-                  <td style={{ fontWeight: 700 }}>{t.id}</td>
-                  <td>
-                    <div style={{ fontWeight: 600 }}>{t.category}</div>
-                    <span className={`staff-badge ${t.badgeClass}`} style={{ marginTop: "4px" }}>
-                      {t.priorityLabel}
-                    </span>
-                  </td>
-                  <td style={{ fontWeight: 600, color: "#0f172a" }}>{t.subject}</td>
-                  <td style={{ color: "#475569" }}>{t.detail}</td>
-                  <td>
-                    <Link
-                      to={t.link}
-                      className="staff-btn staff-btn-dark staff-btn-sm"
-                      style={{ textDecoration: "none" }}
-                    >
-                      Đi tới xử lý →
-                    </Link>
-                  </td>
+          {failed ? (
+            <p role="alert" style={{ textAlign: "center" }}>Không tải được danh sách đề xuất khóa.</p>
+          ) : !queue ? (
+            <p role="status" style={{ textAlign: "center" }}>Đang tải đề xuất khóa…</p>
+          ) : queue.noiDung.length === 0 ? (
+            <p style={{ textAlign: "center" }}>Không có đề xuất khóa nào đang chờ duyệt.</p>
+          ) : (
+            <table className="staff-table">
+              <thead>
+                <tr>
+                  <th>Tài khoản bị đề xuất</th>
+                  <th>Kiểm duyệt viên</th>
+                  <th>Lý do đề xuất</th>
+                  <th>Số tin vi phạm</th>
+                  <th>Ngày gửi</th>
+                  <th>Thao tác</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {queue.noiDung.map((item) => (
+                  <tr key={item.id}>
+                    <td>
+                      <strong>{item.taiKhoanBiDeXuat.hoTen}</strong>
+                      <div>{item.taiKhoanBiDeXuat.email}</div>
+                    </td>
+                    <td>{item.nguoiDeXuatHoTen || item.nguoiDeXuatId}</td>
+                    <td style={{ overflowWrap: "anywhere" }}>{item.lyDoDeXuat}</td>
+                    <td>{item.canCu.soTinViPham}</td>
+                    <td>{new Date(item.taoLuc).toLocaleString("vi-VN")}</td>
+                    <td>
+                      <Link to={`${lockQueueUrl}&phieu=${encodeURIComponent(item.id)}`}
+                        className="staff-btn staff-btn-dark staff-btn-sm">
+                        Xem phiếu
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
       </div>
 
@@ -183,7 +176,7 @@ export function AdminOverviewPage() {
           <span className="staff-badge green">Nhân sự & Người dùng</span>
           <h3 style={{ margin: "0.6rem 0 0.35rem", fontSize: "1rem" }}>Quản lý Tài khoản & Phân quyền</h3>
           <p style={{ fontSize: "0.84rem", color: "#64748b", margin: "0 0 1rem", lineHeight: 1.5 }}>
-            Tạo tài khoản nhân sự mới, cấp quyền Kiểm duyệt viên / Quản trị viên, khóa tài khoản vi phạm và mở khóa kháng cáo.
+            Cấp quyền Kiểm duyệt viên / Quản trị viên, khóa tài khoản vi phạm và mở khóa kháng cáo.
           </p>
           <Link to="/admin/tai-khoan" className="staff-btn staff-btn-outline staff-btn-sm" style={{ textDecoration: "none" }}>
             Quản lý tài khoản →

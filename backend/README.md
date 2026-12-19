@@ -21,6 +21,10 @@ java -Duser.timezone=UTC -jar target/backend-0.0.1-SNAPSHOT.jar
 
 Maven, test JVM và `spring-boot:run` đã đặt UTC. Tháng hạn mức nghiệp vụ vẫn tính bằng `Asia/Ho_Chi_Minh` tại Application. Frontend và `/api` truy cập qua HTTPS cùng nguồn theo [hướng dẫn proxy](../proxy/README.md).
 
+## Giá và diện tích trong API tin cá nhân
+
+`GET /api/me/listings` và `GET /api/me/listings/{id}` trả `giaGoc` và `dienTichM2` dưới dạng chuỗi thập phân, dùng dấu chấm và không dùng ký hiệu mũ. Ví dụ một tin có `"giaGoc": "9007199254740993.01"`, `"donViGia": "vnd_m2"` và `"dienTichM2": "80"`. Khi chỉ sửa nội dung, client giữ nguyên các chuỗi này cho `PUT /api/listings/{id}` để tránh làm tròn qua kiểu số của JavaScript.
+
 ## Kiểm thử
 
 Chuẩn bị PostgreSQL thử riêng với tên database kết thúc `_test`, cấu hình `DB_TEST_URL`, `DB_TEST_USERNAME`, `DB_TEST_PASSWORD`, `ALLOW_TEST_SCHEMA_RESET=true` rồi chạy:

@@ -41,8 +41,8 @@ export function mapTinTomTatToPropertyItem(dto: TinTomTatDto): PropertyItem {
     tag: dto.laTaiTro
       ? "Được tài trợ"
       : formatLoaiGiaoDichLabel(dto.loaiGiaoDich),
-    lat: Number(dto.viDo) || undefined,
-    lng: Number(dto.kinhDo) || undefined,
+    lat: dto.viDo != null && String(dto.viDo).trim() ? Number(dto.viDo) : undefined,
+    lng: dto.kinhDo != null && String(dto.kinhDo).trim() ? Number(dto.kinhDo) : undefined,
     postedAt: dto.ngayDang,
   };
 }
@@ -137,9 +137,10 @@ export const searchService = {
    * GET /api/listings/{listingId}
    * Lấy chi tiết tin đăng công khai kèm thông tin liên hệ chủ tin.
    */
-  async getPublicListingDetail(listingId: string): Promise<TinCongKhaiDto> {
+  async getPublicListingDetail(listingId: string, signal?: AbortSignal): Promise<TinCongKhaiDto> {
     const response = await api.get<TinCongKhaiDto>(
-      `/listings/${encodeURIComponent(listingId)}`
+      `/listings/${encodeURIComponent(listingId)}`,
+      { signal }
     );
     return response.data;
   },

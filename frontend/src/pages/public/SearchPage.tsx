@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useNavigate, useSearchParams } from "react-router";
 import locations from "@/data/locations.json";
 import { PropertyCard, type PropertyItem } from "@/components/property/PropertyCard";
 import { useAuth } from "@/hooks/useAuth";
@@ -7,7 +7,8 @@ import {
   mapTinTomTatToPropertyItem,
   searchService,
 } from "@/services/searchService";
-import { favoriteService } from "@/services/favoriteService";
+import { recommendationService } from "@/services/recommendationService";
+import { createFavoriteWriter, favoriteService } from "@/services/favoriteService";
 import type {
   CheDoGia,
   SapXepTimKiem,
@@ -15,6 +16,8 @@ import type {
 } from "@/types/search";
 import type { LoaiBds, LoaiGiaoDich } from "@/utils/priceFormatter";
 import "./search-page.css";
+
+const SearchResultsMap = lazy(() => import("@/components/property/SearchResultsMap"));
 
 type IconName =
   | "home"
@@ -355,7 +358,7 @@ function normalizeVietnamese(text: string): string {
 export function SearchPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isLoading: checkingSession, user } = useAuth();
 
   const initialQueryFromUrl = useMemo<SearchQuery>(
     () => ({
@@ -384,7 +387,12 @@ export function SearchPage() {
   );
   const [sortOrder, setSortOrder] = useState<SapXepTimKiem>("mac_dinh");
   const [sortOpen, setSortOpen] = useState(false);
-  const [favorites, setFavorites] = useState<(string | number)[]>([]);
+  const [favorites, setFavorites] = useState<string[]>([]);
+  const [pendingFavorites, setPendingFavorites] = useState<Set<string>>(new Set());
+  const favoriteWriter = useRef<ReturnType<typeof createFavoriteWriter> | null>(null);
+  const [suggestions, setSuggestions] = useState<PropertyItem[]>([]);
+  const [suggestionsFailed, setSuggestionsFailed] = useState(false);
+  const [retrySuggestions, setRetrySuggestions] = useState(0);
   const [dangTaiYeuThich, setDangTaiYeuThich] = useState(false);
   const [loiYeuThich, setLoiYeuThich] = useState(false);
   const [luotTaiYeuThich, setLuotTaiYeuThich] = useState(0);
@@ -413,18 +421,23 @@ export function SearchPage() {
 
   // Đồng bộ đầy đủ danh sách yêu thích (kể cả ngoài 50 mục đầu - M14) từ GET /api/me/favorites khi đã đăng nhập
   useEffect(() => {
-    if (!isAuthenticated) return;
-    let active = true;
+    setFavorites([]);
+    setPendingFavorites(new Set());
     setLoiYeuThich(false);
+    if (!isAuthenticated) {
+      setDangTaiYeuThich(false);
+      return;
+    }
+    let active = true;
+    favoriteWriter.current = createFavoriteWriter((ids) => {
+      if (active) setPendingFavorites(ids);
+    });
     setDangTaiYeuThich(true);
     favoriteService
       .getAllFavoriteIds()
       .then((ids) => {
         if (!active) return;
-        setFavorites((prev) => {
-          const demoNumeric = prev.filter((id) => typeof id === "number");
-          return [...demoNumeric, ...ids];
-        });
+        setFavorites(ids);
       })
       .catch(() => {
         if (active) setLoiYeuThich(true);
@@ -434,8 +447,46 @@ export function SearchPage() {
       });
     return () => {
       active = false;
+      favoriteWriter.current = null;
     };
-  }, [isAuthenticated, luotTaiYeuThich]);
+  }, [isAuthenticated, user?.id, luotTaiYeuThich]);
+
+  useEffect(() => {
+    if (checkingSession) return;
+    const request = new AbortController();
+    setSuggestions([]);
+    setSuggestionsFailed(false);
+    const { city, ward, priceMin, priceMax, priceMode } = appliedFilters;
+    const loaiGiaoDich = mapTransactionToApi(appliedFilters.transaction);
+    // API gợi ý so khớp nguyên khu vực và chỉ nhận khoảng giá tổng.
+    const useTotalPrice = loaiGiaoDich && priceMode === "tong";
+    recommendationService.layDanhSachGoiY({
+      loaiGiaoDich,
+      loaiBds: mapPropertyTypeToApi(appliedFilters.propertyType),
+      khuVuc: ward !== "Tất cả" && city !== "Tất cả" ? `${ward}, ${city}` : undefined,
+      giaMin: useTotalPrice && priceMin ? Number(priceMin) : undefined,
+      giaMax: useTotalPrice && priceMax ? Number(priceMax) : undefined,
+      limit: 3,
+    }, request.signal)
+      .then(({ goiYTuNhien }) => {
+        if (request.signal.aborted) return;
+        setSuggestions(goiYTuNhien.slice(0, 3).map((item, index) =>
+          mapTinTomTatToPropertyItem({
+            ...item,
+            id: item.tinId,
+            giaGoc: String(item.giaGoc),
+            dienTichM2: String(item.dienTichM2),
+            viDo: item.viDo ?? "",
+            kinhDo: item.kinhDo ?? "",
+            anhDaiDienUrl: recommendationService.resolveImageUrl(item.anhDaiDienId, index),
+          })
+        ));
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setSuggestionsFailed(true);
+      });
+    return () => request.abort();
+  }, [checkingSession, user?.id, appliedFilters, retrySuggestions]);
 
   // Gọi API GET /api/listings với AbortController & requestSeqRef (TK-11)
   useEffect(() => {
@@ -639,7 +690,6 @@ export function SearchPage() {
     if (target) {
       sponsoredViewportRef.current?.scrollTo({
         left: target.offsetLeft,
-        behavior: "smooth",
       });
     }
   }, [sponsoredPage]);
@@ -764,44 +814,29 @@ export function SearchPage() {
     setActiveFilter(null);
   };
 
-  const toggleFavorite = async (id: string | number) => {
-    const exists = favorites.includes(id);
+  const favoriteDisabled = (id: string | number) =>
+    checkingSession || dangTaiYeuThich || loiYeuThich || pendingFavorites.has(String(id));
 
-    if (typeof id === "string") {
-      if (!isAuthenticated) {
-        navigate("/dang-nhap", {
-          state: { from: { pathname: "/tim-kiem" } },
-        });
-        return;
-      }
-
-      setFavorites((current) =>
-        exists ? current.filter((item) => item !== id) : [...current, id]
-      );
-      try {
-        if (exists) {
-          await favoriteService.removeFavorite(id);
-        } else {
-          await favoriteService.addFavorite(id);
-        }
-      } catch {
-        // Hoàn tác nếu API lỗi
-        setFavorites((current) =>
-          exists ? [...current, id] : current.filter((item) => item !== id)
-        );
-      }
+  const toggleFavorite = async (listingId: string | number) => {
+    const id = String(listingId);
+    if (!isAuthenticated) {
+      navigate("/dang-nhap", { state: { from: { pathname: "/tim-kiem" } } });
       return;
     }
-
-    setFavorites((current) =>
-      exists ? current.filter((item) => item !== id) : [...current, id]
-    );
+    const write = favoriteWriter.current;
+    if (!write || favoriteDisabled(id)) return;
+    try {
+      const saved = await write(id, !favorites.includes(id));
+      if (write !== favoriteWriter.current || saved === undefined) return;
+      setFavorites((current) =>
+        saved ? [...new Set([...current, id])] : current.filter((item) => item !== id)
+      );
+    } catch {
+      if (write === favoriteWriter.current) setLoiYeuThich(true);
+    }
   };
 
-  const mapMarkers = useMemo(() => {
-    const combined = [...sponsoredProperties, ...visibleProperties];
-    return combined.slice(0, 8);
-  }, [sponsoredProperties, visibleProperties]);
+  const mapMarkers = useMemo(() => [...apiSponsored, ...apiRegular], [apiSponsored, apiRegular]);
 
   return (
     <div className="sp-content">
@@ -1160,7 +1195,7 @@ export function SearchPage() {
           {loiYeuThich && (
             <div className="sp-error-banner" role="alert">
               <span>Chưa đọc được danh sách tin đã lưu.</span>
-              <button type="button" onClick={() => setLuotTaiYeuThich((luot) => luot + 1)}>Thử lại</button>
+              <button type="button" disabled={pendingFavorites.size > 0} onClick={() => setLuotTaiYeuThich((luot) => luot + 1)}>Thử lại</button>
             </div>
           )}
 
@@ -1233,9 +1268,9 @@ export function SearchPage() {
                     property={property}
                     isSponsored
                     tag="Được tài trợ"
-                    isFavorite={favorites.includes(property.id)}
+                    isFavorite={favorites.includes(String(property.id))}
                     onToggleFavorite={toggleFavorite}
-                    favoriteDisabled={dangTaiYeuThich || loiYeuThich}
+                    favoriteDisabled={favoriteDisabled(property.id)}
                   />
                 ))}
               </div>
@@ -1329,7 +1364,7 @@ export function SearchPage() {
               aria-label="Bản đồ vị trí bất động sản"
             >
               <div className="sp-map-bounds-bar">
-                <span>Khung bản đồ (TK-05):</span>
+                <span>Khu vực bản đồ</span>
                 {MAP_BOUNDS_PRESETS.map((preset) => (
                   <button
                     key={preset.label}
@@ -1348,50 +1383,28 @@ export function SearchPage() {
                   </button>
                 ))}
               </div>
-              <div className="sp-map-road" />
-              {mapMarkers.length > 0 ? (
-                mapMarkers.map((item, idx) => {
-                  const positions = [
-                    { top: "24%", left: "22%" },
-                    { top: "48%", left: "58%" },
-                    { top: "66%", left: "34%" },
-                    { top: "30%", left: "68%" },
-                    { top: "60%", left: "72%" },
-                    { top: "38%", left: "38%" },
-                    { top: "74%", left: "52%" },
-                    { top: "22%", left: "48%" },
-                  ];
-                  const pos = positions[idx % positions.length];
-                  return (
-                    <Link
-                      to={`/tin-dang/${item.id}`}
-                      key={`marker-${item.id}`}
-                      className="sp-map-marker"
-                      style={{
-                        top: pos.top,
-                        left: pos.left,
-                        textDecoration: "none",
-                      }}
-                    >
-                      <strong>{item.price}</strong>
-                      <span>{item.place}</span>
-                    </Link>
-                  );
-                })
-              ) : (
-                <div className="sp-map-marker sp-marker-one">
-                  <strong>Chưa có điểm ghim</strong>
-                  <span>Không có tin trong vùng lọc hiện tại</span>
-                </div>
+              {isLoading ? (
+                <p role="status">Đang tải vị trí tin đăng…</p>
+              ) : !apiError && (
+                <Suspense fallback={<p role="status">Đang mở bản đồ…</p>}>
+                  <SearchResultsMap items={mapMarkers} />
+                </Suspense>
               )}
-              <p>
-                <Icon name="map" /> Nhấn vào điểm ghim giá trên bản đồ để mở chi
-                tiết bất động sản
-              </p>
             </div>
           ) : isLoading ? (
-            <div className="sp-empty-state" aria-live="polite">
-              <p>Đang tải danh sách bất động sản...</p>
+            <div
+              className={`sp-property-grid ${layout === "list" ? "sp-property-list" : ""}`}
+              role="status"
+              aria-label="Đang tải danh sách bất động sản"
+            >
+              {[0, 1, 2, 3].map((index) => (
+                <div key={index} className="sp-property sp-placeholder" aria-hidden="true">
+                  <div className="sp-property-image" />
+                  <div className="sp-property-body">
+                    <span /><span /><span />
+                  </div>
+                </div>
+              ))}
             </div>
           ) : visibleProperties.length > 0 ? (
             <div
@@ -1403,9 +1416,9 @@ export function SearchPage() {
                 <PropertyCard
                   key={property.id}
                   property={property}
-                  isFavorite={favorites.includes(property.id)}
+                  isFavorite={favorites.includes(String(property.id))}
                   onToggleFavorite={toggleFavorite}
-                  favoriteDisabled={dangTaiYeuThich || loiYeuThich}
+                  favoriteDisabled={favoriteDisabled(property.id)}
                 />
               ))}
             </div>
@@ -1431,7 +1444,7 @@ export function SearchPage() {
             </div>
           )}
 
-          {!mapView && regularTotalCount > pageSize && (
+          {regularTotalCount > pageSize && (
             <nav className="sp-pagination" aria-label="Phân trang kết quả">
               <button
                 type="button"
@@ -1469,21 +1482,25 @@ export function SearchPage() {
         </section>
       </div>
 
-      {/* Mục Gợi ý cho bạn (chỉ hiển thị từ dữ liệu thật nếu có) */}
-      {apiRegular.length > 0 && (
+      {suggestionsFailed && (
+        <div className="sp-error-banner" role="alert">
+          <span>Không tải được gợi ý lúc này.</span>
+          <button type="button" onClick={() => setRetrySuggestions((n) => n + 1)}>Thử lại</button>
+        </div>
+      )}
+      {suggestions.length > 0 && (
         <section className="sp-recommendations">
           <p className="sp-eyebrow">Gợi ý cho bạn</p>
           <h2>Có thể bạn sẽ thích</h2>
-          <p>Dựa trên kết quả bất động sản mới nhất trên hệ thống.</p>
           <div className="sp-recommendation-grid">
-            {apiRegular.slice(0, 3).map((property) => (
+            {suggestions.map((property) => (
               <PropertyCard
                 key={`suggested-${property.id}`}
                 property={property}
                 tag="Gợi ý cho bạn"
-                isFavorite={favorites.includes(property.id)}
+                isFavorite={favorites.includes(String(property.id))}
                 onToggleFavorite={toggleFavorite}
-                favoriteDisabled={dangTaiYeuThich || loiYeuThich}
+                favoriteDisabled={favoriteDisabled(property.id)}
               />
             ))}
           </div>

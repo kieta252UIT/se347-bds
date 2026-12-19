@@ -60,11 +60,12 @@ export async function moKhoaTaiKhoan(
 }
 
 export async function layDanhSachYeuCauKhoa(
-  params: LayDanhSachYeuCauKhoaParams
+  params: LayDanhSachYeuCauKhoaParams,
+  signal?: AbortSignal
 ): Promise<TrangKetQua<YeuCauKhoaTaiKhoan>> {
   const response = await api.get<TrangKetQua<YeuCauKhoaTaiKhoan>>(
     "/admin/lock-requests",
-    { params }
+    { params, signal }
   );
   return response.data;
 }

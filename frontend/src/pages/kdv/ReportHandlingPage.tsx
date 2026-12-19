@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router";
 import { toast } from "@/stores/useToastStore";
 import { LockProposalForm } from "@/components/kdv/LockProposalForm";
 import type { ApiErrorResponse } from "@/types/api";
@@ -50,6 +51,8 @@ const INITIAL_PAGE_BY_STATUS: Record<TrangThaiBaoCaoKdv, number> = {
 };
 
 export function ReportHandlingPage() {
+  const { state } = useLocation();
+  const dashboardReportId = useRef<string | undefined>(state?.reportId);
   const [statusFilter, setStatusFilter] = useState<TrangThaiBaoCaoKdv>("cho_xu_ly");
   const [pageByStatus, setPageByStatus] = useState<Record<TrangThaiBaoCaoKdv, number>>(
     INITIAL_PAGE_BY_STATUS,
@@ -96,6 +99,17 @@ export function ReportHandlingPage() {
 
         setReports(page.noiDung);
         setTotalCount(page.tongSo);
+        const requestedId = dashboardReportId.current;
+        dashboardReportId.current = undefined;
+        if (requestedId && status === "cho_xu_ly" && effectivePage === 0) {
+          if (page.noiDung.some((item) => item.id === requestedId)) {
+            setSelectedId(requestedId);
+          } else {
+            setSelectedId(null);
+            toast.info("Báo cáo đã chọn không còn trong danh sách chờ này.", "Danh sách đã thay đổi");
+          }
+          return;
+        }
         setSelectedId((prev) => {
           if (prev && page.noiDung.some((item) => item.id === prev)) {
             return prev;

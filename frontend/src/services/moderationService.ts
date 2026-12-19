@@ -63,9 +63,10 @@ export const moderationService = {
   /**
    * Lấy danh sách tin đang chờ kiểm duyệt (GET /api/moderation/listings)
    */
-  async getPendingListings(trang = 0, kichThuoc = 50): Promise<TrangTinQuanLyDto> {
+  async getPendingListings(trang = 0, kichThuoc = 50, signal?: AbortSignal): Promise<TrangTinQuanLyDto> {
     const response = await api.get<TrangTinQuanLyDto>("/moderation/listings", {
       params: { trang, kichThuoc },
+      signal,
     });
     return response.data;
   },

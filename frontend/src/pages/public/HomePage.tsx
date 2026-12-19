@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
+import { prefersReducedMotion } from "@/utils/motion";
 import { searchService } from "@/services/searchService";
 import { favoriteService } from "@/services/favoriteService";
 import { formatGiaGocVaDonVi, type LoaiBds } from "@/utils/priceFormatter";
@@ -135,6 +136,18 @@ const normalizeProvinceName = (province: string) =>
     .replace(/^(Thành phố|Tỉnh|TP\.)\s*/, "")
     .trim()
     .toLocaleLowerCase("vi");
+
+// Chỉ chạy một lần khi cuộn tới từng nhóm. Nội dung mặc định luôn hiển thị.
+function revealOnScroll(element: HTMLElement | null) {
+  if (!element || prefersReducedMotion() || !("IntersectionObserver" in window)) return;
+  const observer = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) return;
+    element.classList.add("home-in-view");
+    observer.disconnect();
+  });
+  observer.observe(element);
+  return () => observer.disconnect();
+}
 
 export function HomePage() {
   const navigate = useNavigate();
@@ -509,7 +522,7 @@ export function HomePage() {
       <section className="home-section">
         <p className="home-eyebrow">Khám phá</p>
         <h2>Bạn đang tìm kiếm điều gì?</h2>
-        <div className="home-category-grid">
+        <div ref={revealOnScroll} className="home-category-grid">
           {categories.map(({ number, name, apiType }) => {
             const countValue = categoryCounts[apiType];
             const countLabel =
@@ -547,7 +560,7 @@ export function HomePage() {
             </Link>
           </div>
 
-          <div className="home-property-grid">
+          <div ref={revealOnScroll} className="home-property-grid">
             {recommendations.duocTaiTro.map((item, index) => {
               const imageUrl = recommendationService.resolveImageUrl(item.anhDaiDienId, index);
               const priceFormatted = formatGiaGocVaDonVi(
@@ -651,7 +664,7 @@ export function HomePage() {
 
         {/* Danh sách gợi ý tự nhiên */}
         {(!loadingRecommendations || recommendations) && (
-          <div className="home-property-grid">
+          <div ref={revealOnScroll} className="home-property-grid">
             {recommendations && recommendations.goiYTuNhien.length > 0 ? (
               recommendations.goiYTuNhien.map((item, index) => {
                 const imageUrl = recommendationService.resolveImageUrl(item.anhDaiDienId, index);
@@ -739,7 +752,7 @@ export function HomePage() {
             <h2>Bất động sản tại các thành phố lớn</h2>
           </div>
         </div>
-        <div className="home-city-grid">
+        <div ref={revealOnScroll} className="home-city-grid">
           {cities.map(({ name: city, image }) => {
             const province = locations.provinces.find(
               ({ name }) => normalizeProvinceName(name) === normalizeProvinceName(city)
@@ -766,6 +779,7 @@ export function HomePage() {
 
       {/* 5. Callout Đăng tin ngay */}
       <section
+        ref={revealOnScroll}
         className="home-callout"
         aria-label="Thông tin dành cho chủ bất động sản"
       >
