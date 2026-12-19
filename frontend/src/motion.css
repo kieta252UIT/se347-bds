@@ -1,0 +1,227 @@
+/* Hai ảnh dùng cùng một ô trong khi chuyển ảnh, kể cả khi tắt hiệu ứng. */
+.hf-gallery-frame {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.hf-gallery-frame > img {
+  grid-area: 1 / 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.pdp-lightbox-nav {
+  z-index: 1;
+}
+
+@keyframes hf-rise {
+  from { opacity: 0; translate: 0 var(--hf-distance, 10px); }
+}
+
+@keyframes hf-fade {
+  from { opacity: 0; }
+}
+
+@keyframes hf-photo {
+  from { opacity: 0; scale: .97; }
+}
+
+@keyframes hf-dialog {
+  from { opacity: 0; translate: 0 12px; scale: .98; }
+}
+
+@keyframes hf-like {
+  0% { scale: .8; }
+  45% { scale: 1.22; }
+  75% { scale: .96; }
+}
+
+@keyframes hf-bar {
+  from { scale: 1 0; }
+}
+
+@keyframes hf-shimmer {
+  from { translate: -100% 0; }
+  to { translate: 100% 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --hf-ease: cubic-bezier(.2, .75, .25, 1);
+    --hf-enter: hf-rise 300ms var(--hf-ease) backwards;
+  }
+
+  /* Trang chủ */
+  .home-hero-copy > * {
+    --hf-distance: 16px;
+    animation: hf-rise 480ms var(--hf-ease) backwards;
+  }
+
+  .home-hero h1 { animation-delay: 45ms; }
+  .home-description { animation-delay: 90ms; }
+  .home-hero-image { animation: hf-photo 600ms var(--hf-ease); }
+  .home-filter-card { animation: hf-rise 400ms 120ms var(--hf-ease) backwards; }
+
+  /* Chỉ chuyển động nội dung mới để giữ nguyên vị trí thanh điều hướng,
+     bản đồ và các hộp thoại cố định khi chuyển trang. */
+  .home-callout.home-in-view,
+  .home-in-view > :is(.home-property, .home-city, .home-category),
+  .sp-title-row, .sp-search-bar, .sp-map-panel, .sp-empty-state,
+  .sp-property:not(.sp-placeholder), .pdp-top-nav, .pdp-grid, .spp-header,
+  .mp-title-row, .mp-listing-card, .mp-empty-state, .upload-heading,
+  .wp-page-header, .wp-balance-card, .wp-purchase-card, .wp-ledger-card,
+  .staff-page-header, .staff-kpi-card, .upload-thumb {
+    animation: var(--hf-enter);
+  }
+
+  :is(.home-in-view, .sp-property-grid, .sp-recommendation-grid, .mp-listings, .staff-kpi-grid) > :nth-child(2) {
+    animation-delay: 35ms;
+  }
+
+  :is(.home-in-view, .sp-property-grid, .sp-recommendation-grid, .mp-listings, .staff-kpi-grid) > :nth-child(3) {
+    animation-delay: 70ms;
+  }
+
+  :is(.home-in-view, .sp-property-grid, .mp-listings, .staff-kpi-grid) > :nth-child(n + 4) {
+    animation-delay: 105ms;
+  }
+
+  .login-card, .brand-body { animation: hf-rise 360ms var(--hf-ease); }
+  .pdp-gallery, .staff-table-wrap, .upload-card { animation: hf-fade 240ms ease-out; }
+  .staff-bar-fill {
+    transform-origin: bottom;
+    animation: hf-bar 480ms var(--hf-ease);
+  }
+
+  .sp-sponsored-viewport, .pdp-thumb-row, .pdp-lightbox-thumbs {
+    scroll-behavior: smooth;
+  }
+
+  /* Tải kết quả và đổi kiểu hiển thị */
+  .sp-placeholder, .home-skeleton-card {
+    position: relative;
+    animation: hf-fade 180ms 120ms backwards;
+  }
+
+  .sp-placeholder::after, .home-skeleton-card::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(105deg, transparent 25%, rgb(255 255 255 / 52%), transparent 75%);
+    animation: hf-shimmer 1.5s ease-in-out infinite;
+  }
+
+  .sp-property-grid.sp-property-list > .sp-property:not(.sp-placeholder) {
+    animation-name: hf-fade;
+  }
+
+  /* Bộ lọc, thông báo và hộp thoại */
+  .hf-user-menu, .hf-notif-popover, .home-filter-menu,
+  .sp-filter-menu, .sp-sort-menu, .upload-select-dropdown, .upload-map-suggestions {
+    --hf-distance: -6px;
+    animation: hf-rise 165ms var(--hf-ease);
+  }
+
+  .hf-toast, .notice, .sp-error-banner, .home-empty-notice, .report-error {
+    --hf-distance: -8px;
+    animation: hf-rise 210ms var(--hf-ease);
+  }
+
+  .hf-confirm-backdrop, .hf-post-dialog-backdrop, .mp-confirm-backdrop,
+  .mp-modal-backdrop, .staff-modal-backdrop, .wp-lightbox-backdrop,
+  .adm-lightbox-backdrop, .pdp-lightbox-backdrop, .report-dialog::backdrop {
+    animation: hf-fade 170ms ease-out;
+  }
+
+  .hf-confirm-modal, .hf-post-dialog, .mp-confirm-modal, .mp-boost-modal,
+  .wp-complaint-modal, .wp-complaint-detail-modal, .staff-modal,
+  .report-dialog[open], .pdp-lightbox-stage {
+    animation: hf-dialog 235ms var(--hf-ease);
+  }
+
+  /* Phản hồi khi nhấn nút và lưu tin */
+  :is(.home-property-image button, .sp-favorite-button, .pdp-fav-action-btn,
+    .hf-login-btn, .sp-search-bar button, .sp-layout-toggle button, .sp-map-button,
+    .sp-pagination button, .pdp-gallery-nav-btn, .pdp-lightbox-nav, .report-submit) {
+    transition: scale 130ms var(--hf-ease), color 160ms, background-color 160ms,
+      border-color 160ms, transform 160ms;
+  }
+
+  .home-search-button, .home-post-button {
+    transition: scale 130ms var(--hf-ease), transform 180ms ease, box-shadow 180ms ease;
+  }
+
+  :is(.home-property-image button, .sp-favorite-button, .pdp-fav-action-btn)[aria-pressed="true"] svg {
+    animation: hf-like 330ms ease-out;
+  }
+
+  :is(.home-search-button, .home-post-button, .hf-login-btn, .sp-search-bar button,
+    .sp-layout-toggle button, .sp-map-button, .sp-pagination button, .sp-favorite-button,
+    .home-property-image button, .pdp-fav-action-btn, .pdp-gallery-nav-btn, .pdp-lightbox-nav,
+    .staff-btn, .submit-button, .upload-button, .report-submit):not(:disabled):active {
+    scale: .96;
+  }
+
+  .hf-nav a {
+    position: relative;
+  }
+
+  .hf-nav a:is(.active, :hover) {
+    border-bottom-color: transparent;
+  }
+
+  .hf-nav a::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 -2px;
+    height: 2px;
+    background: var(--green);
+    scale: 0 1;
+    transition: scale 210ms var(--hf-ease);
+  }
+
+  .hf-nav a:is(.active, :hover, :focus-visible)::after { scale: 1; }
+
+  @media (hover: hover) and (pointer: fine) {
+    .home-property-image, .sp-property-image { overflow: hidden; }
+    .home-property-image::before, .sp-property:not(.sp-placeholder) .sp-property-image::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: inherit;
+      pointer-events: none;
+      transition: scale 440ms var(--hf-ease);
+    }
+
+    .home-property:hover .home-property-image::before,
+    .sp-property:hover .sp-property-image::before {
+      scale: 1.045;
+    }
+
+    .home-city > svg, .staff-nav-link-left svg, .home-search-button svg {
+      transition: translate 200ms var(--hf-ease);
+    }
+
+    .home-city:hover > svg, .staff-nav-link:hover .staff-nav-link-left svg,
+    .home-search-button:hover svg { translate: 2px 0; }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #root *, #root *::before, #root *::after, #root dialog::backdrop {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+
+  #root :is(.home-category, .home-city, .home-property, .home-search-button,
+    .home-post-button, .sp-property, .sp-pagination button, .sp-sponsored-arrow,
+    .mp-listing-actions button, .submit-button):is(:hover, :focus-visible, :active) {
+    transform: none;
+  }
+}

@@ -492,7 +492,6 @@
   display: flex;
   overflow: hidden;
   gap: 19px;
-  scroll-behavior: smooth;
   scroll-snap-type: x mandatory;
 }
 
@@ -690,7 +689,7 @@
   transition: transform 180ms ease, box-shadow 180ms ease;
 }
 
-.sp-property:hover {
+.sp-property:not(.sp-placeholder):hover {
   transform: translateY(-3px);
   box-shadow: 0 12px 26px rgb(11 47 37 / 10%);
 }
@@ -745,6 +744,32 @@
 
 .sp-property-body {
   padding: 17px 19px 16px;
+}
+
+.sp-placeholder {
+  pointer-events: none;
+}
+
+.sp-placeholder .sp-property-body {
+  display: flex;
+  min-height: 160px;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sp-placeholder span {
+  height: 12px;
+  border-radius: 5px;
+  background: #e4ece7;
+}
+
+.sp-placeholder span:first-child {
+  width: 48%;
+  height: 20px;
+}
+
+.sp-placeholder span:last-child {
+  width: 70%;
 }
 
 .sp-price-block {

@@ -690,7 +690,6 @@ export function SearchPage() {
     if (target) {
       sponsoredViewportRef.current?.scrollTo({
         left: target.offsetLeft,
-        behavior: "smooth",
       });
     }
   }, [sponsoredPage]);
@@ -1393,8 +1392,19 @@ export function SearchPage() {
               )}
             </div>
           ) : isLoading ? (
-            <div className="sp-empty-state" aria-live="polite">
-              <p>Đang tải danh sách bất động sản...</p>
+            <div
+              className={`sp-property-grid ${layout === "list" ? "sp-property-list" : ""}`}
+              role="status"
+              aria-label="Đang tải danh sách bất động sản"
+            >
+              {[0, 1, 2, 3].map((index) => (
+                <div key={index} className="sp-property sp-placeholder" aria-hidden="true">
+                  <div className="sp-property-image" />
+                  <div className="sp-property-body">
+                    <span /><span /><span />
+                  </div>
+                </div>
+              ))}
             </div>
           ) : visibleProperties.length > 0 ? (
             <div

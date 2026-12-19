@@ -1,4 +1,5 @@
 import * as L from "leaflet";
+import { mapMotionOptions, prefersReducedMotion } from "@/utils/motion";
 import "leaflet/dist/leaflet.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import locations from "@/data/locations.json";
@@ -317,6 +318,7 @@ function PinLocationMap({
     const initialZoom = draft ? 16 : 6;
 
     const map = L.map(mapContainerRef.current, {
+      ...mapMotionOptions(),
       center: initialCenter,
       zoom: initialZoom,
     });
@@ -454,7 +456,7 @@ function PinLocationMap({
     setQuery(item.name);
     setShowSuggestions(false);
     setDraft({ lat: item.lat, lng: item.lng });
-    mapRef.current?.flyTo([item.lat, item.lng], 16);
+    mapRef.current?.flyTo([item.lat, item.lng], 16, { animate: !prefersReducedMotion() });
   };
 
   const handleManualSearch = async () => {
@@ -476,7 +478,7 @@ function PinLocationMap({
         skipNextSearchRef.current = true;
         setShowSuggestions(false);
         setDraft({ lat, lng });
-        mapRef.current?.flyTo([lat, lng], 16);
+        mapRef.current?.flyTo([lat, lng], 16, { animate: !prefersReducedMotion() });
       } else {
         toast.info("Không tìm thấy kết quả phù hợp cho địa điểm này.");
       }

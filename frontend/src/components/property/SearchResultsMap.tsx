@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as L from "leaflet";
+import { mapMotionOptions } from "@/utils/motion";
 import "leaflet/dist/leaflet.css";
 import type { PropertyItem } from "./PropertyCard";
 
@@ -30,7 +31,7 @@ export default function SearchResultsMap({ items }: { items: PropertyItem[] }) {
   useEffect(() => {
     const element = container.current;
     if (!element || !pins.length) return;
-    const map = L.map(element, { scrollWheelZoom: false });
+    const map = L.map(element, { scrollWheelZoom: false, ...mapMotionOptions() });
     setTileError(false);
     const tiles = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,

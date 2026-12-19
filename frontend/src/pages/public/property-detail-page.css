@@ -162,6 +162,7 @@
 }
 
 .pdp-thumb-row {
+  position: relative;
   display: flex;
   gap: 10px;
   overflow-x: auto;
@@ -687,8 +688,9 @@
 }
 
 .pdp-lightbox-thumbs {
+  position: relative;
   display: flex;
-  justify-content: center;
+  justify-content: safe center;
   gap: 10px;
   overflow-x: auto;
   padding: 8px 0 4px;

@@ -55,28 +55,16 @@ export const ToastContainer: React.FC = () => {
         pointerEvents: "none",
       }}
     >
-      <style>{`
-        @keyframes toastSlideInRight {
-          from {
-            transform: translateX(100%);
-            opacity: 0;
-          }
-          to {
-            transform: translateX(0);
-            opacity: 1;
-          }
-        }
-      `}</style>
       {toasts.map((toast) => {
         const style = toastStyles[toast.type];
         return (
           <div
             key={toast.id}
+            className="hf-toast"
             role="status"
             aria-live="polite"
             style={{
               pointerEvents: "auto",
-              animation: "toastSlideInRight 0.28s cubic-bezier(0.16, 1, 0.3, 1)",
               backgroundColor: style.bg,
               borderLeft: `4px solid ${style.border}`,
               borderRadius: "0.5rem",

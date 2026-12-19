@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { ReportListingModal } from "@/components/property/ReportListingModal";
+import { GalleryImage } from "@/components/property/GalleryImage";
 import { searchService } from "@/services/searchService";
 import { favoriteService } from "@/services/favoriteService";
 import { listingService } from "@/services/listingService";
@@ -17,6 +18,13 @@ import {
   formatLoaiGiaoDichLabel,
 } from "@/utils/priceFormatter";
 import "./property-detail-page.css";
+
+// Cuộn riêng dải ảnh thu nhỏ, giữ nguyên vị trí đọc của trang.
+function centerThumbnail(button: HTMLButtonElement | null) {
+  const strip = button?.parentElement;
+  if (!button || !strip || strip.scrollWidth <= strip.clientWidth) return;
+  strip.scrollTo({ left: button.offsetLeft + (button.offsetWidth - strip.clientWidth) / 2 });
+}
 
 const ownerStatuses: Record<string, string> = {
   cho_kiem_duyet: "Chờ kiểm duyệt",
@@ -320,7 +328,7 @@ function ListingDetail({ id, ownerView }: { id: string; ownerView: boolean }) {
           title="Nhấn vào hình để xem đầy đủ"
           style={{ cursor: "zoom-in" }}
         >
-          <img
+          <GalleryImage
             src={activeImage.duongDanDoc}
             alt={`${noiDung.tieuDe} - Ảnh ${activeImageIdx + 1}`}
             className="pdp-main-image"
@@ -383,6 +391,7 @@ function ListingDetail({ id, ownerView }: { id: string; ownerView: boolean }) {
             {images.map((img, idx) => (
               <button
                 key={img.id}
+                ref={idx === activeImageIdx ? centerThumbnail : null}
                 type="button"
                 className={`pdp-thumb-btn ${
                   idx === activeImageIdx ? "active" : ""
@@ -713,7 +722,7 @@ function ListingDetail({ id, ownerView }: { id: string; ownerView: boolean }) {
               </button>
             )}
 
-            <img
+            <GalleryImage
               src={activeImage.duongDanDoc}
               alt={`${noiDung.tieuDe} - Ảnh đầy đủ ${activeImageIdx + 1}`}
               className="pdp-lightbox-img"
@@ -744,12 +753,14 @@ function ListingDetail({ id, ownerView }: { id: string; ownerView: boolean }) {
               {images.map((img, idx) => (
                 <button
                   key={`lb-${img.id}`}
+                  ref={idx === activeImageIdx ? centerThumbnail : null}
                   type="button"
                   className={`pdp-lightbox-thumb ${
                     idx === activeImageIdx ? "active" : ""
                   }`}
                   onClick={() => setActiveImageIdx(idx)}
                   aria-label={`Chọn xem ảnh ${idx + 1}`}
+                  aria-pressed={idx === activeImageIdx}
                 >
                   <img src={img.duongDanDoc} alt={`Ảnh ${idx + 1}`} />
                 </button>
